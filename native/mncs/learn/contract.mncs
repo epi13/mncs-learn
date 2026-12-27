@@ -12,7 +12,7 @@ mncs 0.18;
 // mapping is explicit, deterministic, and matches the Python oracle's
 // 0.0..1.0 range by construction (oracle_value * 1000, truncated).
 //
-// Identifiers (model, source, evidence) are i64 codes. The host owns the
+// Identifiers (model, source, evidence) are i64 codes. The command owns the
 // string registry (names, digests, lineage links); native code compares
 // codes only, so the contract never smuggles strings into decisions.
 
@@ -30,12 +30,12 @@ record Plasticity { cur_pm: i64, min_pm: i64, max_pm: i64 }
 record Capability { model: i64, class_code: i64, accepts_kind: i64, operator: i64, scope: i64, timescale: i64, plast_cur_pm: i64, plast_min_pm: i64, plast_max_pm: i64 }
 
 // One typed example. Features are positional i64 with ndim meaningful
-// entries; semantic feature identity (names, units) lives in the host
+// entries; semantic feature identity (names, units) lives in the native
 // artifact beside the dataset digest, never erased, never used for math.
 record Observation { kind: i64, features: [i64; 4], ndim: i64, label: i64, has_label: bool, conf_pm: i64, rights_learn: bool, source: i64 }
 
 // A candidate transition. Evidence ancestry is an i64 evidence-set code;
-// the host binds it to observation ids and provenance.
+// the command binds it to observation ids and provenance.
 record Proposal { operator: i64, scope: i64, timescale: i64, target_model: i64, target_rev: i64, expected_delta_pm: i64, reversible: bool, evidence: i64 }
 
 // Every fallible outcome: ok plus a reason code from mncs.learn.codes.

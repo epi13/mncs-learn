@@ -1,4 +1,5 @@
 {
+  "schema_version": "mncs.learn-schema/1",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/epi13/mncs-learn/spec/mncs-learn-v0.schema.json",
   "title": "MNCS Learn v0 bootstrap contracts",

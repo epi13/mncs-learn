@@ -30,13 +30,12 @@ Goal: discover exactly what `mncs-language` and stdlib must support to express v
 - [x] Express Observation/LearningEvent/Capability/Proposal/Fitness/Evaluation as native MNCS types.
   (`native/mncs/learn/contract.mncs`: Observation, Capability,
   Proposal, Fitness-via-decide, Evaluation-via-DecideOut, Plasticity.
-  Full LearningEvent routing envelopes stay host-side until routing
+  Full LearningEvent routing envelopes remain deferred until routing
   exists.)
 - [x] Add stable tagged/variant data support where needed.
   (No new support needed: native enums + `mncs-data` Cells suffice.)
 - [x] Add deterministic canonical serialization/digest support.
-  (Dataset digests are canonical-JSON sha256 computed host-side and
-  bound into artifacts; native digest primitives remain pressure.)
+  (Native canonical JSON and SHA-256 bind each partition to its artifact.)
 - [x] Add explicit capability negotiation primitives or stdlib conventions.
   (`check_eligible`: rights/kind/plasticity, single-kind/operator v1.)
 - [x] Add policy/effect boundaries suitable for rights-aware learning.
@@ -44,10 +43,8 @@ Goal: discover exactly what `mncs-language` and stdlib must support to express v
 - [x] Add revision/checkpoint identifiers as first-class types/conventions.
   (Monotone i64 revisions + `check_revision` stale gate.)
 - [x] Compile and execute contract tests through MNCS-language/WASM.
-  (17 native tests: 1 codes, 7 contract, 9 centroid.)
-- [x] Replace bootstrap JSON/Python checks where native equivalents become authoritative.
-  (`scripts/mncs_learn_check.py` delegates to the native suites;
-  `src/mncs_learn/` is oracle-only for parity tests.)
+  (20 native tests across four suites.)
+- [x] Run contract checks through the native launcher and MNCS Actions.
 
 **Rule:** do not create fake `.mncs` examples to mark these items done. Missing language support is useful pressure and should produce concrete language issues/RFCs.
 

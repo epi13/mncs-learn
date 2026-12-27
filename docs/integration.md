@@ -77,7 +77,7 @@ Pressure created by `mncs-learn` includes the need to represent:
 - pluggable/foreign operator backends,
 - WASM-safe execution for policy/routing/evaluation where appropriate.
 
-Until these are cleanly supported, JSON Schema and the Python reference are bootstrap artifacts only.
+JSON Schema describes the interchange vocabulary. Learn executes its contract in MNCS.
 
 ## mncs-actions
 
@@ -92,7 +92,7 @@ The initial `mncs-learn` boundary proves:
 - direct learning mutation is not required by the reference protocol,
 - rights can suppress learning.
 
-Future conformance should grow toward native MNCS-language execution rather than adding ever more Python-only checks.
+The native check command aggregates four suites and the boundary check through MNCS Actions.
 
 ## Rights and provenance
 

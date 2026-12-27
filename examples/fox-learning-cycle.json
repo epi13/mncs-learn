@@ -1,4 +1,5 @@
 {
+  "schema_version": "mncs.learn-example/1",
   "scenario": "fox crosses frozen river",
   "note": "Illustrative bootstrap scenario showing one observation feeding heterogeneous learners through proposals rather than direct mutation.",
   "learning_event": {

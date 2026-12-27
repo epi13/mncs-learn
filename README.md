@@ -6,7 +6,7 @@
 Machine-native learning orchestration for heterogeneous micro-models, adaptive graphs, and evidence-driven state transitions: training as evidence-governed state transition across a heterogeneous computational graph.
 
 ```bash
-python3 scripts/mncs_learn_check.py --result-file target/learn-check.json
+bin/mncs-learn check --result-file target/learn-check.json
 ```
 
 Declared capabilities (declarations do not establish execution health):
@@ -260,19 +260,19 @@ native/mncs/learn/           canonical native implementation:
   codes.mncs                  shared numeric vocabulary
   contract.mncs               eligibility/proposal/fitness/commit protocol
   centroid.mncs               nearest-centroid operator (operator 0)
-tools/learn/                  thin host bridge (datasets, artifacts, CLI)
-tools/mncs_learn.py           CLI entry point
-tests/test_learn.py           host suite (parity/known-answer/properties)
-tests/test_reference.py       bootstrap oracle invariants
-oracle/mncs_learn/            historical Python oracle (non-canonical;
-                              parity reference only, not a runtime path)
+  lifecycle.mncs            proposal and revision gates
+  command.mncs              datasets, training, prediction and evaluation
+  check.mncs                native suites and MNCS Actions aggregation
+bin/mncs-learn                Gen-10 launcher
+spec/operators.json           operator catalog
+tests/sample-r2.json          known-answer artifact
 examples/fox-learning-cycle.json
                               end-to-end heterogeneous example
 docs/architecture.md          component model and mutation scopes
 docs/operators.md             operator semantics
 docs/integration.md           MNCS family boundaries
 docs/PRESSURES.md             genuine language/runtime pressures
-scripts/mncs_learn_check.py   mncs-actions project evidence producer
+applications/                 native application descriptors
 .github/workflows/            CI and family conformance
 ```
 
@@ -308,34 +308,42 @@ never coerce to zero. Statistics reuse `mncs-math` checked ops.
 Persistence is atomic JSON artifacts; Store generations remain the
 long-term durability story (see `docs/PRESSURES.md`).
 
-Verify with:
+### Run Learn
 
-```text
-export MNCS_LANGUAGE_ROOT=../mncs-language
-export MNCS_TEST_NATIVE=../mncs-test/native
-export MNCS_BIN=../mncs-language/target/debug/mncs
-export MNCS_CACHE_DIR=~/.cache/mncs-learn
-python3 -m unittest tests.test_learn
-python3 tools/mncs_learn.py train --file dataset.json --name demo --evaluate
+Use a Gen-10 compiler on PATH with Test, Stdlib, Data, Math and Actions as sibling repositories.
+Run from the Learn root. For a linked checkout, set MNCS_TEST_ROOT, MNCS_STDLIB_ROOT,
+MNCS_DATA_ROOT, MNCS_MATH_ROOT and MNCS_ACTIONS_ROOT to the corresponding repository roots.
+
+```bash
+export MNCS_BIN="$(realpath "$(command -v mncs-gen10)")"
+export MNCS_COMPILER_GRANT="compiler=$MNCS_BIN"
+export MNCS_LIBRARY_PATH="${MNCS_STDLIB_ROOT:-../mncs-stdlib}/library"
+bin/mncs-learn check --result-file target/learn-check.json --revision "$(git rev-parse HEAD)"
+bin/mncs-learn train --file examples/two-class.json --name known --evaluate --held-out examples/held.json
+bin/mncs-learn show state/artifacts/known-r4.json
+bin/mncs-learn predict --artifact state/artifacts/known-r4.json --features 12,0
+bin/mncs-learn evaluate --artifact state/artifacts/known-r4.json --file examples/held.json
+bin/mncs-learn eligible --capability '{"model":1,"accepts_kind":0,"operator":0,"plasticity":[500,0,1000]}' --obs-kind 0
 ```
+
+Training publishes a candidate artifact. An evaluation decision alone never mutates an active model.
+With `--evaluate` alone, every third row is held out before fitting. Supply
+`--held-out FILE` for a separate evaluation dataset. Feature order must match.
+`--ndim` selects a leading subset. The dataset uses one to three distinct
+feature names, up to sixteen rows of signed integers or nulls, integer labels,
+and an optional label-name map. Use letters, digits, underscores and hyphens for artifact names.
+
+The launcher selects its compiler via PATH. For a different state root, create
+its artifacts and evaluations directories first and pass `--state-dir DIR` before
+the command. Structured output paths must remain inside the working directory.
+Linux CI verifies atomic publication and uploads the revision-bound check result.
+Windows runs all four native suites and prediction from a known artifact.
+The pinned Windows runtime cannot sync a directory after replacing a file.
 
 ## Normative status
 
-The architectural invariant is normative for this repository:
-
-> **Learning is evidence-governed state transition across heterogeneous computational state.**
-
-The JSON schema and Python code are **bootstrap reference artifacts**, not the final MNCS language/runtime representation. Their purpose is to make the design executable and falsifiable while `mncs-language`, its standard library, and the wider family are pressured toward native representations.
-
-As of v1, the learning contract (codes, eligibility, proposals,
-fitness, commit/revision) and the first operator (nearest-centroid)
-are **canonical native MNCS** under `native/mncs/learn/`, proven by
-native test blocks and a host parity suite. The historical Python in
-`oracle/mncs_learn/` remains solely as an independent oracle for parity
-tests — it is not a runtime path, and normal Learn functionality runs
-through MNCS. Host Python under `tools/learn/` is transport only
-(dataset encoding, artifact files, CLI); it encodes no learning
-semantics.
+The learning contract and its native tests govern eligibility, proposals, fitness
+and revision advancement. The JSON schema describes the interchange vocabulary.
 
 ## Current definition of done
 

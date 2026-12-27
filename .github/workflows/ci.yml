@@ -1,38 +1,178 @@
-name: CI
-
+name: Native Learn
 on:
   push:
+    branches: [main, 'native/phase1-learn-*']
+  pull_request:
     branches: [main]
-  pull_request: {}
-  workflow_dispatch: {}
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  bootstrap-tests:
+  verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      MNCS_NATIVE_APPLICATION_CACHE_DIR: ${{ github.workspace }}/compiler-cache
+      MNCS_DATA_ROOT: ${{ github.workspace }}/mncs-data
+      MNCS_MATH_ROOT: ${{ github.workspace }}/mncs-math
+      MNCS_ACTIONS_ROOT: ${{ github.workspace }}/mncs-actions
+      MNCS_TEST_ROOT: ${{ github.workspace }}/mncs-test
+      MNCS_STDLIB_ROOT: ${{ github.workspace }}/mncs-stdlib
+      MNCS_LIBRARY_PATH: ${{ github.workspace }}/mncs-stdlib/library
     steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
-      - name: Run reference lifecycle tests
-        env:
-          PYTHONPATH: oracle
-        run: python3 -m unittest discover -s tests -v
-
-      - name: Produce local MNCS check evidence
-        run: >-
-          python3 scripts/mncs_learn_check.py
-          --result-file .mncs/checks/learn-contract-tests.json
-          --revision ${{ github.sha }}
-
-      - name: Require PASS verdict
+      - uses: actions/checkout@v6
+        with:
+          path: learn
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: epi13/mncs-test
+          ref: 312bb983067d60b160424fe5397e9a53b917dad5
+          path: mncs-test
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: epi13/mncs-stdlib
+          ref: 90eaa0c5a94355ab7f3ecaf46c0f93c79d62e4b0
+          path: mncs-stdlib
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: epi13/mncs-data
+          ref: 882bc9b6afa32a6b8922240c393bb4dac9885176
+          path: mncs-data
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: epi13/mncs-math
+          ref: 6e46ae5082477b55bd291e8be53b303d3aac07f5
+          path: mncs-math
+          persist-credentials: false
+      # Last archived compiler workspace before the Language source split.
+      - uses: actions/checkout@v6
+        with:
+          repository: epi13/mncs-language
+          ref: f06513c35583ab74258b360ca4a903d9b487f14f
+          path: bootstrap
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: epi13/mncs-actions
+          ref: 39dffd8a7867f99106f08ffd49bd405ed834a8a0
+          path: mncs-actions
+          persist-credentials: false
+      - name: Bootstrap the pinned compiler
+        working-directory: bootstrap
         run: |
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          result = json.loads(Path('.mncs/checks/learn-contract-tests.json').read_text())
-          assert result['verdict'] == 'PASS', result
-          print(result['summary'])
-          PY
+          cargo build --locked --release -p mncs-cli
+          ln -s mncs target/release/mncs-gen10
+          echo "$PWD/target/release" >> "$GITHUB_PATH"
+          echo "MNCS_BIN=$PWD/target/release/mncs" >> "$GITHUB_ENV"
+          echo "MNCS_COMPILER_GRANT=compiler=$PWD/target/release/mncs" >> "$GITHUB_ENV"
+      - name: Run native suites and aggregate the required Learn checks
+        working-directory: learn
+        run: |
+          bin/mncs-learn check --result-file target/learn-check.json --revision "$GITHUB_SHA"
+          jq -e --arg rev "$GITHUB_SHA" '.verdict == "PASS" and .aggregate.required_passed == 5 and .subject.revision == $rev' target/learn-check.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: learn-contract-tests
+          path: learn/target/learn-check.json
+          if-no-files-found: error
+      - name: Verify state, evaluation and prediction against known answers
+        working-directory: learn
+        run: |
+          bin/mncs-learn train --file examples/two-class.json --name known --evaluate --held-out examples/held.json
+          artifact=state/artifacts/known-r4.json
+          jq -e '.state.counts == [2,2,0,0] and .state.sums[0][0] == 2 and .state.sums[1][0] == 22 and .metrics.accuracy_pm == 1000 and .metrics.majority_baseline_pm == 500 and .metrics.decision == "commit"' "$artifact"
+          bin/mncs-learn show "$artifact" | jq -S . > target/shown.json
+          jq -S . "$artifact" | cmp - target/shown.json
+          bin/mncs-learn predict --artifact "$artifact" --features 12,0 | jq -e '.label == 1 and .label_name == "hot" and .dist2 == 1'
+          bin/mncs-learn evaluate --artifact "$artifact" --file examples/held.json | jq -e '.correct == 2 and .total == 2 and .decision == "commit"'
+          bin/mncs-learn train --file examples/sample.json --name split --evaluate
+          jq -e '.train.rows_skipped == 1 and .train.rows_used == 1 and .metrics.held_out_rows == 1 and .metrics.majority_label == 1 and .metrics.decision == "reject" and .dataset_digest != .metrics.dataset_digest_held_out' state/artifacts/split-r1.json
+          bin/mncs-learn train --file examples/sample.json --name sample
+          cmp state/artifacts/sample-r2.json tests/sample-r2.json
+      - name: Refuse denied rights, malformed datasets, invalid state and unsafe destinations
+        working-directory: learn
+        run: |
+          bin/mncs-learn eligible --capability '{"model":1,"accepts_kind":0,"operator":0,"plasticity":[500,0,1000]}' --obs-kind 0 --no-rights | jq -e '.ok == false and .reason == "rights_denied"'
+          if bin/mncs-learn predict --artifact state/artifacts/known-r4.json --features 1; then exit 1; fi
+          if bin/mncs-learn train --file examples/sample.json --name ../escape; then exit 1; fi
+          jq '.state.counts[0]=0' tests/sample-r2.json > target/corrupt.json
+          if bin/mncs-learn predict --artifact target/corrupt.json --features 1,2; then exit 1; fi
+          for filter in '.labels=[]' '.rows=[[null,null],[null,null],[null,null]]' '.rows[0]=[1]' '.rows[1]=[true,2]'; do
+            jq "$filter" examples/sample.json > target/invalid.json
+            if bin/mncs-learn train --file target/invalid.json --name refused; then exit 1; fi
+          done
+          test -z "$(find state/artifacts -name 'refused-*')"
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      MNCS_LIBRARY_PATH: ${{ github.workspace }}/mncs-stdlib/library
+      MNCS_DATA_ROOT: ${{ github.workspace }}/mncs-data
+      MNCS_MATH_ROOT: ${{ github.workspace }}/mncs-math
+      MNCS_ACTIONS_ROOT: ${{ github.workspace }}/mncs-actions
+      MNCS_TEST_ROOT: ${{ github.workspace }}/mncs-test
+      MNCS_STDLIB_ROOT: ${{ github.workspace }}/mncs-stdlib
+      MNCS_NATIVE_APPLICATION_CACHE_DIR: ${{ github.workspace }}/compiler-cache
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: learn
+          persist-credentials: false
+      # The full Test tree contains a fixture named nul.json, reserved on Windows.
+      - name: Extract the pinned native Test runtime
+        shell: bash
+        run: |
+          git init mncs-test
+          git -C mncs-test fetch --depth=1 https://github.com/epi13/mncs-test.git 312bb983067d60b160424fe5397e9a53b917dad5
+          for tree in native native-applications schemas; do
+            git -C mncs-test archive --prefix="$tree/" "FETCH_HEAD:$tree" | tar -x -C mncs-test
+          done
+          git -C mncs-test show FETCH_HEAD:mncs-test.toml > mncs-test/mncs-test.toml
+      - uses: actions/checkout@v6
+        with:
+          repository: epi13/mncs-stdlib
+          ref: 90eaa0c5a94355ab7f3ecaf46c0f93c79d62e4b0
+          path: mncs-stdlib
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: epi13/mncs-data
+          ref: 882bc9b6afa32a6b8922240c393bb4dac9885176
+          path: mncs-data
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: epi13/mncs-math
+          ref: 6e46ae5082477b55bd291e8be53b303d3aac07f5
+          path: mncs-math
+          persist-credentials: false
+      # Last archived compiler workspace before the Language source split.
+      - uses: actions/checkout@v6
+        with:
+          repository: epi13/mncs-language
+          ref: f06513c35583ab74258b360ca4a903d9b487f14f
+          path: bootstrap
+          persist-credentials: false
+      - name: Build Gen-10 for Windows
+        working-directory: bootstrap
+        run: cargo build --locked -p mncs-cli
+      - name: Exercise native suites and read a known artifact on Windows
+        working-directory: learn
+        run: |
+          $compiler = "../bootstrap/target/debug/mncs.exe"
+          foreach ($suite in "codes","contract","centroid","lifecycle") {
+            & $compiler run-launcher bin/mncs-learn "test-$suite"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $raw = & $compiler run-launcher bin/mncs-learn predict --artifact tests/sample-r2.json --features 9,8
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $prediction = $raw | Out-String | ConvertFrom-Json
+          if ($prediction.label -ne 1 -or $prediction.label_name -cne "hot" -or $prediction.dist2 -ne 0) { exit 1 }

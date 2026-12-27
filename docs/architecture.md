@@ -252,7 +252,7 @@ Topology-changing operations may require multi-object transactional support from
 
 ## 12. Bootstrap vs native end state
 
-The Python reference implementation and JSON Schema in this repo are scaffolding. They prove semantic invariants while the language/runtime catches up.
+The native contract and lifecycle suites exercise the invariants. JSON Schema documents the interchange vocabulary.
 
 The intended pressure path is:
 

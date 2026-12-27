@@ -1,0 +1,50 @@
+mncs 0.19;
+module mncs.learn.lifecycle;
+use mncs.learn.contract.v1 as k;
+use mncs.learn.codes.v1 as codes;
+use mncs.test.assertions;
+use mncs.test.suite;
+
+// An observation can authorize a proposal. Only a matching evaluation
+// and a current target revision authorize advancement.
+record Transition { revision:i64, committed:bool, reason:i64 }
+fn resolve(cap:k.Capability, kind:i64, rights:bool, selected:bool, current:i64, proposal:k.Proposal, before_pm:i64, after_pm:i64, constraints:bool) -> (result:Transition) {
+    let hold:Transition = Transition { revision:current,committed:false,reason:codes.reason_operator_mismatch() };
+    let eligible:k.LearnRep = k.check_eligible(cap,kind,rights);
+    if !eligible.ok { return Transition { ..hold,reason:eligible.reason }; }
+    if !selected || proposal.target_model != cap.model || proposal.operator != cap.operator || proposal.scope != cap.scope || proposal.timescale != cap.timescale || proposal.operator == codes.op_no_learning() { return hold; }
+    let gate:k.LearnRep = k.check_revision(current,proposal.target_rev);
+    if !gate.ok { return Transition { ..hold,reason:gate.reason }; }
+    if current < 0 || current == 9223372036854775807 || before_pm < 0 || after_pm < 0 || before_pm > 1000 || after_pm > 1000 {
+        return Transition { ..hold,reason:codes.reason_schema_mismatch() };
+    }
+    let outcome:k.DecideOut = k.decide(before_pm,after_pm,constraints);
+    if outcome.decision != codes.decision_commit() { return Transition { ..hold,reason:outcome.reason }; }
+    return Transition { revision:current+1,committed:true,reason:outcome.reason };
+}
+fn fixture() -> (result:k.Capability) {
+    return k.Capability { model:7,class_code:0,accepts_kind:0,operator:0,scope:0,timescale:0,plast_cur_pm:500,plast_min_pm:0,plast_max_pm:1000 };
+}
+test only_improvement_advances_revision() -> (result:TestResult) {
+    let p:k.ProposeOut = k.propose(0,0,0,7,3,100,true,11);
+    let a:Transition = resolve(fixture(),0,true,true,3,p.proposal,500,600,true);
+    let b:Transition = resolve(fixture(),0,true,true,3,p.proposal,500,500,true);
+    let d:Transition = resolve(fixture(),0,true,true,3,p.proposal,500,400,true);
+    let e:Transition = resolve(fixture(),0,true,true,3,p.proposal,500,600,false);
+    return from_assertion(equals_bool(true,p.ok && a.committed && a.revision == 4 && b.revision == 3 && d.revision == 3 && e.revision == 3,4101));
+}
+test rights_selection_and_stale_evidence_block_commit() -> (result:TestResult) {
+    let p:k.ProposeOut = k.propose(0,0,0,7,3,100,true,11);
+    let a:Transition = resolve(fixture(),0,false,true,3,p.proposal,500,600,true);
+    let b:Transition = resolve(fixture(),0,true,false,3,p.proposal,500,600,true);
+    let d:Transition = resolve(fixture(),0,true,true,4,p.proposal,500,600,true);
+    let zero:k.Capability = k.Capability { ..fixture(),plast_cur_pm:0 };
+    let e:Transition = resolve(zero,0,true,true,3,p.proposal,500,600,true);
+    return from_assertion(equals_bool(true,a.revision == 3 && b.revision == 3 && d.revision == 4 && e.revision == 3,4102));
+}
+test no_learning_cannot_advance() -> (result:TestResult) {
+    let p:k.ProposeOut = k.propose(codes.op_no_learning(),0,0,7,3,100,true,11);
+    let cap:k.Capability = k.Capability { ..fixture(),operator:codes.op_no_learning() };
+    let x:Transition = resolve(cap,0,true,true,3,p.proposal,0,1000,true);
+    return from_assertion(equals_bool(true,p.ok && !x.committed && x.revision == 3,4103));
+}

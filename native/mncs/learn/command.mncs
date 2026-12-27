@@ -1,0 +1,466 @@
+mncs 0.19;
+module mncs.learn.command;
+use mncs.std.application.v1 as app;
+use mncs.std.byte_writer.v1 as w;
+use mncs.test.identity_pages as ids;
+use mncs.learn.centroid.v1 as c;
+use mncs.learn.contract.v1 as k;
+use mncs.data.table.v1 as t;
+use mncs.data.cell.v1 as cell;
+use mncs.data.schema.v1 as schema;
+
+record PagedApplicationExit { stdout: [[byte; up_to 4096]; up_to 1024], stderr: [byte; up_to 1024], exit_code: i64 }
+fn refused(message: [byte; up_to 1024]) -> (result: PagedApplicationExit) {
+    return PagedApplicationExit { stdout: [], stderr: message, exit_code: 1 };
+}
+fn send(data: [[byte; up_to 4096]; up_to 1024]) -> (result: PagedApplicationExit) {
+    return PagedApplicationExit { stdout: data, stderr: [], exit_code: 0 };
+}
+record Data { feature_names: [[byte; up_to 256]; up_to 3], rows: [[byte; up_to 4096]; up_to 1024], labels: [i64; up_to 16], label_names: [[byte; up_to 4096]; up_to 1024] }
+fn read_data(path: [byte; up_to 1024]) -> (result: Data)
+    capability records
+    effect structured_read authorized_by records
+    effect structured_write authorized_by records
+    effect sha256_digest authorized_by records
+ {
+    return structured_project(path,[109,110,99,115,46,108,101,97,114,110,45,100,97,116,97,115,101,116,47,49],[123,34,114,111,119,115,34,58,123,34,106,115,111,110,95,112,97,103,101,115,34,58,116,114,117,101,125,44,34,108,97,98,101,108,95,110,97,109,101,115,34,58,123,34,110,117,108,108,97,98,108,101,95,106,115,111,110,95,112,97,103,101,115,34,58,116,114,117,101,125,125]);
+}
+fn blank() -> (result: t.Table) {
+    let col: schema.ColumnSpec = schema.make_column([120,0,0,0,0,0,0,0],1,CellKind.Int,false);
+    return t.empty_table(schema.Schema4 { cols: [col;4] });
+}
+
+// Input comes from the compiler's compact JSON projection. Decode each
+// integer independently so null remains Missing rather than becoming zero.
+record Cursor { row: u64, col: u64, start: u64, values: [Cell;4], data: t.Table }
+fn window(src: Data, part: u64) -> (result: t.Table)
+    capability records
+    effect structured_read authorized_by records
+    effect structured_write authorized_by records
+    effect sha256_digest authorized_by records
+ {
+    let empty: t.Table = blank();
+    if src.rows.len != 1 || src.labels.len == 0 || src.feature_names.len == 0 { return empty; }
+    iterate f over src.feature_names carrying valid: bool = true {
+        if src.feature_names[f].len == 0 { return empty; }
+        iterate g over src.feature_names carrying unique: bool = true {
+            if g < f && src.feature_names[g] == src.feature_names[f] { return empty; }
+            next unique = unique;
+        }
+        next valid = valid;
+    }
+    let s: [byte; up_to 4096] = src.rows[0];
+    if s.len < 5 { return empty; }
+    if s[0] != 91 || s[1] != 91 || s[s.len-1] != 93 { return empty; }
+    let seed: Cursor = Cursor { row:0, col:0, start:2, values:t.empty_row(), data:empty };
+    iterate i over s carrying cur: Cursor = seed {
+        next cur = advance(cur,s,i,src,part,seed);
+    }
+    if cur.row != src.labels.len || cur.start != s.len+1 { return empty; }
+    return cur.data;
+}
+fn read_cell(token: [byte; up_to 4096]) -> (result: Cell)
+    capability records
+    effect structured_read authorized_by records
+    effect structured_write authorized_by records
+    effect sha256_digest authorized_by records
+ {
+    if token == [110,117,108,108] { return cell.missing_cell(); }
+    let input: [[byte; up_to 4096]; up_to 1024] = [token];
+    let n: i64 = structured_decode(input,[]);
+    return cell.int_cell(n);
+}
+fn advance(cur: Cursor, s: [byte; up_to 4096], i: u64, src: Data, part: u64, seed: Cursor) -> (result: Cursor)
+    capability records
+    effect structured_read authorized_by records
+    effect structured_write authorized_by records
+    effect sha256_digest authorized_by records
+ {
+    let bad: Cursor = Cursor { ..seed, row:17, start:5000 };
+    if i < cur.start || (s[i] != 44 && s[i] != 93) { return cur; }
+    if cur.row >= src.labels.len || cur.col >= src.feature_names.len || i == cur.start { return bad; }
+    let token: [byte; up_to 4096] = s[cur.start..i];
+    let item: Cell = read_cell(token);
+    let cells: [Cell;4] = replace(cur.values,cur.col,item);
+    if s[i] == 44 { return Cursor { ..cur, col:cur.col+1, start:i+1, values:cells }; }
+        if cur.col+1 != src.feature_names.len { return bad; }
+        if i+2 != s.len {
+            if i+3 >= s.len { return bad; }
+            if s[i+1] != 44 || s[i+2] != 91 { return bad; }
+        }
+        let held: bool = (cur.row+1) % 3 == 0;
+        let keep: bool = part == 0 || (part == 1 && !held) || (part == 2 && held);
+        let pushed: t.PushOut = t.push_row(cur.data,replace(cells,3,cell.int_cell(src.labels[cur.row])));
+        return Cursor { ..seed, row:cur.row+1, start:i+3, data:select(keep,pushed.table,cur.data) };
+}
+record Options { command:[byte; up_to 1024], root:[byte; up_to 1024], file:[byte; up_to 1024], artifact:[byte; up_to 1024], name:[byte; up_to 1024], held:[byte; up_to 1024], evaluate:bool, dims:[byte; up_to 1024], features:[byte; up_to 1024], capability_json:[byte; up_to 1024], kind:[byte; up_to 1024], rights:bool, pending:[byte; up_to 1024], ok:bool }
+fn option(o: Options, a: [byte; up_to 1024]) -> (result: Options) {
+    let p: [byte; up_to 1024] = o.pending;
+    let v: Options = Options { ..o, pending:[] };
+    if p == [45,45,115,116,97,116,101,45,100,105,114] { return Options { ..v, root:a }; }
+    if p == [45,45,110,97,109,101] { return Options { ..v, name:a }; }
+    if p == [45,45,102,105,108,101] { return Options { ..v, file:a }; }
+    if p == [45,45,97,114,116,105,102,97,99,116] { return Options { ..v, artifact:a }; }
+    if p == [45,45,104,101,108,100,45,111,117,116] { return Options { ..v, held:a }; }
+    if p == [45,45,110,100,105,109] { return Options { ..v, dims:a }; }
+    if p == [45,45,102,101,97,116,117,114,101,115] { return Options { ..v, features:a }; }
+    if p == [45,45,99,97,112,97,98,105,108,105,116,121] { return Options { ..v, capability_json:a }; }
+    if p == [45,45,111,98,115,45,107,105,110,100] { return Options { ..v, kind:a }; }
+    if p.len > 0 { return Options { ..v, ok:false }; }
+    if a == [45,45,110,111,45,114,105,103,104,116,115] { return Options { ..o, rights:false }; }
+    if a == [45,45,101,118,97,108,117,97,116,101] { return Options { ..o, evaluate:true }; }
+    if a == [116,114,97,105,110] || a == [101,118,97,108,117,97,116,101] || a == [115,104,111,119] || a == [112,114,101,100,105,99,116] || a == [101,108,105,103,105,98,108,101] {
+        return Options { ..o, command:a, ok:o.ok && o.command.len == 0 };
+    }
+    if o.command == [115,104,111,119] && o.artifact.len == 0 { return Options { ..o, artifact:a }; }
+    return Options { ..o, pending:a };
+}
+fn options(ctx: ApplicationContext) -> (result: Options) {
+    let seed: Options = Options { command:[],root:[115,116,97,116,101],file:[],artifact:[],name:[],held:[],evaluate:false,dims:[],features:[],capability_json:[],kind:[],rights:true,pending:[],ok:true };
+    iterate i over ctx.argv carrying o: Options = seed {
+        next o = option(o,ctx.argv[i]);
+    }
+    return o;
+}
+fn safe_name(s: [byte; up_to 1024]) -> (result: bool) {
+    iterate i over s carrying ok: bool = true {
+        let b: byte = s[i];
+        next ok = ok && ((b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45 || b == 95);
+    }
+    return ok && s.len > 0 && s.len <= 128;
+}
+fn join(a:[byte; up_to 1024],b:[byte; up_to 1024]) -> (result:[byte; up_to 1024]) {
+    return w.finish(w.append(w.append(w.open(),a),b));
+}
+fn labels(raw:[[byte; up_to 4096]; up_to 1024]) -> (result:[[byte; up_to 4096]; up_to 1024]) {
+    if raw.len == 0 { return [[123,125]]; }
+    if raw[0] == [110,117,108,108] { return [[123,125]]; }
+    return raw;
+}
+fn digest(src: Data, part:u64) -> (result:[byte; up_to 1024])
+    capability records
+    effect structured_read authorized_by records
+    effect structured_write authorized_by records
+    effect sha256_digest authorized_by records
+ {
+    let names: [[byte; up_to 4096]; up_to 1024] = structured_encode(src.feature_names);
+    let target: [[byte; up_to 4096]; up_to 1024] = structured_encode(src.labels);
+    let a: ids.Stream = ids.append(ids.put(ids.empty(),[123,34,102,101,97,116,117,114,101,95,110,97,109,101,115,34,58]),names);
+    let b: ids.Stream = ids.append(ids.put(a,[44,34,108,97,98,101,108,95,110,97,109,101,115,34,58]),labels(src.label_names));
+    let d: ids.Stream = ids.append(ids.put(b,[44,34,108,97,98,101,108,115,34,58]),subset(target[0],part,false));
+    let e: ids.Stream = ids.append(ids.put(d,[44,34,114,111,119,115,34,58]),subset(src.rows[0],part,true));
+    let f: ids.Stream = ids.put(e,[44,34,115,99,104,101,109,97,95,118,101,114,115,105,111,110,34,58,34,109,110,99,115,46,108,101,97,114,110,45,100,97,116,97,115,101,116,47,49,34,125]);
+    if !f.complete { return []; }
+    return join([115,104,97,50,53,54,58],ids.hex(sha256_pages(canonical(f.parts[0..f.count]))));
+}
+fn extend(encoded:[[byte; up_to 4096]; up_to 1024], suffix:[byte; up_to 4096]) -> (result:ids.Stream)
+    capability records
+    effect structured_read authorized_by records
+    effect structured_write authorized_by records
+    effect sha256_digest authorized_by records
+ {
+    let pages:[[byte; up_to 4096]; up_to 1024] = canonical(encoded);
+    let last:u64 = pages.len-1;
+    let tail:[byte; up_to 4096] = pages[last];
+    return ids.put(ids.put(ids.append(ids.empty(),pages[0..last]),tail[0..tail.len-1]),suffix);
+}
+fn label_text(raw:[[byte; up_to 4096]; up_to 1024], id:i64) -> (result:[byte; up_to 1024])
+    capability records
+    effect structured_read authorized_by records
+    effect structured_write authorized_by records
+    effect sha256_digest authorized_by records
+ {
+    let key:[byte; up_to 1024] = w.finish(w.put_i64(w.open(),id));
+    let pattern:[byte; up_to 1024] = join(join([34],key),[34,58]);
+    let s:[byte; up_to 4096] = raw[0];
+    iterate i over s carrying found:bool = false {
+        if i+pattern.len <= s.len {
+            if s[i..i+pattern.len] == pattern {
+                let text:[byte; up_to 1024] = structured_decode(raw,join([47],key));
+                return text;
+            }
+        }
+        next found = found;
+    }
+    return [];
+}
+
+record Canonical { data:[[byte; up_to 4096]; up_to 1024] }
+fn canonical(pages:[[byte; up_to 4096]; up_to 1024]) -> (result:[[byte; up_to 4096]; up_to 1024])
+    capability records
+    effect structured_read authorized_by records
+    effect structured_write authorized_by records
+    effect sha256_digest authorized_by records
+ {
+    let all:ids.Stream = ids.put(ids.append(ids.put(ids.empty(),[123,34,100,97,116,97,34,58]),pages),[125]);
+    let doc:Canonical = structured_decode_project(all.parts[0..all.count],[],[123,34,100,97,116,97,34,58,123,34,97,115,99,105,105,95,106,115,111,110,95,112,97,103,101,115,34,58,116,114,117,101,125,125]);
+    return doc.data;
+}
+record SliceState { start:u64, index:u64, out:ids.Stream }
+fn subset(s:[byte; up_to 4096],part:u64,rows:bool) -> (result:[[byte; up_to 4096]; up_to 1024]) {
+    let seed:SliceState = SliceState { start:1,index:0,out:ids.put(ids.empty(),[91]) };
+    iterate i over s carrying a:SliceState = seed {
+        next a = slice_step(a,s,i,part,rows);
+    }
+    let f:ids.Stream = ids.put(a.out,[93]);
+    return f.parts[0..f.count];
+}
+fn slice_step(a:SliceState,s:[byte; up_to 4096],i:u64,part:u64,rows:bool) -> (result:SliceState) {
+    if i < a.start { return a; }
+    if rows && s[i] != 93 { return a; }
+    if !rows && s[i] != 44 && s[i] != 93 { return a; }
+    let stop:u64 = select(rows,i+1,i);
+    let changed:SliceState = SliceState { ..a,start:stop+1,index:a.index+1 };
+    let held:bool = (a.index+1)%3 == 0;
+    if (part == 1 && held) || (part == 2 && !held) { return changed; }
+    let prior:ids.Stream = select(a.out.count == 1,a.out,ids.put(a.out,[44]));
+    return SliceState { ..changed,out:ids.put(prior,s[a.start..stop]) };
+}
+record Score { held_out_rows:i64, held_out_skipped:i64, correct:i64, total:i64, skipped:i64, accuracy_pm:i64, majority_baseline_pm:i64, majority_label:i64, confusion:[i64;16], decision:[byte; up_to 256], decision_reason:[byte; up_to 256], dataset_digest_held_out:[byte; up_to 1024] }
+fn score(r:c.EvalReport, hash:[byte; up_to 1024]) -> (result:Score) {
+    let acc:i64 = r.correct*1000/r.total;
+    let base:i64 = r.majority_correct*1000/r.total;
+    let verdict:k.DecideOut = k.decide(base,acc,true);
+    let action:[byte; up_to 256] = action_name(verdict.decision);
+    return Score { held_out_rows:r.total,held_out_skipped:r.skipped, correct:r.correct,total:r.total,skipped:r.skipped,accuracy_pm:acc,majority_baseline_pm:base,majority_label:r.majority_label,confusion:r.confusion,decision:action,decision_reason:reason_name(verdict.reason),dataset_digest_held_out:hash };
+}
+fn action_name(n:i64) -> (result:[byte; up_to 256]) {
+    if n == 0 { return [99,111,109,109,105,116]; }
+    if n == 1 { return [114,101,106,101,99,116]; }
+    return [100,101,102,101,114];
+}
+fn reason_name(n:i64) -> (result:[byte; up_to 256]) {
+    if n == 0 { return [111,107]; }
+    if n == 1 { return [117,110,116,114,97,105,110,101,100]; }
+    if n == 2 { return [115,99,104,101,109,97,95,109,105,115,109,97,116,99,104]; }
+    if n == 3 { return [111,118,101,114,102,108,111,119]; }
+    if n == 4 { return [101,109,112,116,121,95,100,97,116,97,115,101,116]; }
+    if n == 5 { return [100,101,103,101,110,101,114,97,116,101]; }
+    if n == 6 { return [117,110,107,110,111,119,110,95,108,97,98,101,108]; }
+    if n == 7 { return [115,116,97,108,101,95,114,101,118,105,115,105,111,110]; }
+    if n == 8 { return [114,105,103,104,116,115,95,100,101,110,105,101,100]; }
+    if n == 9 { return [105,110,101,108,105,103,105,98,108,101,95,107,105,110,100]; }
+    if n == 10 { return [112,108,97,115,116,105,99,105,116,121,95,122,101,114,111]; }
+    if n == 11 { return [111,112,101,114,97,116,111,114,95,109,105,115,109,97,116,99,104]; }
+    if n == 12 { return [99,97,112,97,99,105,116,121]; }
+    if n == 13 { return [99,111,110,115,116,114,97,105,110,116,95,118,105,111,108,97,116,101,100]; }
+    if n == 14 { return [110,111,95,99,104,97,110,103,101]; }
+    if n == 15 { return [105,109,112,114,111,118,101,115]; }
+    if n == 16 { return [114,101,103,114,101,115,115,101,115]; }
+    if n == 17 { return [115,107,105,112,112,101,100,95,114,111,119]; }
+    return [117,110,107,110,111,119,110];
+}
+record InputCapability { model:i64, class_code:i64, accepts_kind:i64, operator:i64, scope:i64, timescale:i64, plasticity:[i64;3] }
+record EligibilityReply { ok:bool, reason:[byte; up_to 256] }
+fn eligible(o:Options) -> (result:PagedApplicationExit)
+    capability records
+    effect structured_read authorized_by records
+    effect structured_write authorized_by records
+    effect sha256_digest authorized_by records
+ {
+    if o.capability_json.len == 0 || o.kind.len == 0 { return refused([109,105,115,115,105,110,103,32,99,97,112,97,98,105,108,105,116,121,32,111,114,32,111,98,115,101,114,118,97,116,105,111,110,32,107,105,110,100]); }
+    let input:[[byte; up_to 4096]; up_to 1024] = [o.capability_json];
+    let kind:[[byte; up_to 4096]; up_to 1024] = [o.kind];
+    let obs:i64 = structured_decode(kind,[]);
+    let cap:InputCapability = structured_decode_project(input,[],[123,34,99,108,97,115,115,95,99,111,100,101,34,58,48,44,34,116,105,109,101,115,99,97,108,101,34,58,48,44,34,115,99,111,112,101,34,58,48,125]);
+    let rep:k.LearnRep = k.check_eligible(k.Capability { model:cap.model,class_code:cap.class_code,accepts_kind:cap.accepts_kind,operator:cap.operator,scope:cap.scope,timescale:cap.timescale,plast_cur_pm:cap.plasticity[0],plast_min_pm:cap.plasticity[1],plast_max_pm:cap.plasticity[2] },obs,o.rights);
+    let reply:[[byte; up_to 4096]; up_to 1024] = structured_encode(EligibilityReply { ok:rep.ok,reason:reason_name(rep.reason) });
+    return send(reply);
+}
+
+record TrainCounts { rows_seen:i64, rows_used:i64, rows_skipped:i64 }
+record Config { ndim:i64 }
+record ArtifactBody { schema_version:[byte; up_to 64], name:[byte; up_to 1024], algorithm:[byte; up_to 256], operator:i64, scope:i64, timescale:i64, feature_names:[[byte; up_to 256]; up_to 3], state:c.CentroidState, dataset_digest:[byte; up_to 1024], dataset_rows:u64, config:Config, train:TrainCounts, revision:i64 }
+record ClassInfo { label:i64, count:i64, sums:[i64; up_to 4] }
+record TrainingReply { artifact:[byte; up_to 1024], name:[byte; up_to 1024], revision:i64, classes:i64, rows_used:i64 }
+fn classes(state:c.CentroidState, names:[[byte; up_to 4096]; up_to 1024]) -> (result:ids.Stream)
+    capability records
+    effect structured_read authorized_by records
+    effect structured_write authorized_by records
+    effect sha256_digest authorized_by records
+ {
+    iterate i up_to 4 carrying parts:ids.Stream = ids.put(ids.empty(),[91]) {
+        next parts = class_item(parts,state,names,i);
+    }
+    return ids.put(parts,[93]);
+}
+fn class_item(parts:ids.Stream,state:c.CentroidState,names:[[byte; up_to 4096]; up_to 1024],i:u64) -> (result:ids.Stream)
+    capability records
+    effect structured_read authorized_by records
+    effect structured_write authorized_by records
+    effect sha256_digest authorized_by records
+ {
+    if i as i64 >= state.nclasses { return parts; }
+    let sums:[i64;4] = state.sums[i];
+    let info:ClassInfo = ClassInfo { label:state.class_ids[i], count:state.counts[i], sums:sums[0..state.ndim as u64] };
+    let raw:[[byte; up_to 4096]; up_to 1024] = structured_encode(info);
+    let item:ids.Stream = extend(raw,[44,34,110,97,109,101,34,58]);
+    let name:[byte; up_to 1024] = label_text(names,info.label);
+    let start:ids.Stream = select(i == 0,parts,ids.put(parts,[44]));
+    let body:ids.Stream = ids.append(start,item.parts[0..item.count]);
+    if name.len == 0 { return ids.put(body,[110,117,108,108,125]); }
+    let encoded:[[byte; up_to 4096]; up_to 1024] = structured_encode(name);
+    return ids.put(ids.append(body,encoded),[125]);
+}
+fn train(o:Options) -> (result:PagedApplicationExit)
+    capability records
+    effect structured_read authorized_by records
+    effect structured_write authorized_by records
+    effect sha256_digest authorized_by records
+ {
+    if !safe_name(o.name) || o.file.len == 0 || o.root.len == 0 || o.root.len > 800 { return refused([105,110,118,97,108,105,100,32,110,97,109,101,44,32,114,111,111,116,32,111,114,32,100,97,116,97,115,101,116]); }
+    let src:Data = read_data(o.file);
+    let split:bool = o.evaluate && o.held.len == 0;
+    let batch:t.Table = window(src,select(split,1,0));
+    let n:i64 = dimension(o.dims,src.feature_names.len as i64);
+    if n < 1 || n > src.feature_names.len as i64 { return refused([105,110,118,97,108,105,100,32,102,101,97,116,117,114,101,32,119,105,100,116,104]); }
+    let seed:c.StateOut = c.fresh_state(n);
+    let fit:c.TrainReport = c.train_table(batch,seed.state);
+    if !fit.ok { return refused(reason_name(fit.reason)); }
+    let s:c.CentroidState = fit.state;
+    let counts:TrainCounts = TrainCounts { rows_seen:fit.rows_seen,rows_used:fit.rows_used,rows_skipped:fit.rows_skipped };
+    let body:ArtifactBody = ArtifactBody { schema_version:[109,110,99,115,46,108,101,97,114,110,45,97,114,116,105,102,97,99,116,47,49],name:o.name,algorithm:[99,101,110,116,114,111,105,100,95,117,112,100,97,116,101],operator:0,scope:0,timescale:0,feature_names:src.feature_names[0..n as u64],state:s,dataset_digest:digest(src,select(split,1,0)),dataset_rows:batch.row_count,config:Config { ndim:n },train:counts,revision:s.revision };
+    let metrics:[[byte; up_to 4096]; up_to 1024] = training_score(o,src,s);
+    if metrics.len == 0 { return refused([105,110,118,97,108,105,100,32,111,114,32,101,109,112,116,121,32,104,111,108,100,111,117,116]); }
+    let names:[[byte; up_to 4096]; up_to 1024] = labels(src.label_names);
+    let items:ids.Stream = classes(s,names);
+    let encoded:[[byte; up_to 4096]; up_to 1024] = structured_encode(body);
+    let a:ids.Stream = ids.append(extend(encoded,[44,34,99,108,97,115,115,101,115,34,58]),items.parts[0..items.count]);
+    let b:ids.Stream = ids.append(ids.put(a,[44,34,108,97,98,101,108,95,110,97,109,101,115,34,58]),names);
+    let doc:ids.Stream = ids.put(ids.append(ids.put(b,[44,34,109,101,116,114,105,99,115,34,58]),metrics),[125]);
+    let prefix:[byte; up_to 1024] = join(join(o.root,[47,97,114,116,105,102,97,99,116,115,47]),o.name);
+    let path:[byte; up_to 1024] = join(w.finish(w.put_i64(w.append(w.open(),join(prefix,[45,114])),s.revision)),[46,106,115,111,110]);
+    if !doc.complete || !items.complete || body.dataset_digest.len != 71 { return refused([97,114,116,105,102,97,99,116,32,116,111,111,32,108,97,114,103,101]); }
+    if structured_publish(path,body.schema_version,doc.parts[0..doc.count],[]) == 0 { return refused([112,117,98,108,105,99,97,116,105,111,110,32,102,97,105,108,101,100]); }
+    let reply:[[byte; up_to 4096]; up_to 1024] = structured_encode(TrainingReply { artifact:path,name:o.name,revision:s.revision,classes:s.nclasses,rows_used:fit.rows_used });
+    let final:ids.Stream = ids.put(ids.append(extend(reply,[44,34,109,101,116,114,105,99,115,34,58]),metrics),[125]);
+    return send(final.parts[0..final.count]);
+}
+fn dimension(arg:[byte; up_to 1024], fallback:i64) -> (result:i64)
+    capability records
+    effect structured_read authorized_by records
+    effect structured_write authorized_by records
+    effect sha256_digest authorized_by records
+ {
+    if arg.len == 0 { return fallback; }
+    let pages:[[byte; up_to 4096]; up_to 1024] = [arg];
+    let n:i64 = structured_decode(pages,[]);
+    return n;
+}
+fn compatible(src:Data,names:[[byte; up_to 256]; up_to 3]) -> (result:bool) {
+    if src.feature_names.len < names.len { return false; }
+    iterate i over names carrying ok:bool = true {
+        next ok = ok && src.feature_names[i] == names[i];
+    }
+    return ok;
+}
+fn training_score(o:Options, src:Data, state:c.CentroidState) -> (result:[[byte; up_to 4096]; up_to 1024])
+    capability records
+    effect structured_read authorized_by records
+    effect structured_write authorized_by records
+    effect sha256_digest authorized_by records
+ {
+    if !o.evaluate { return [[123,125]]; }
+    if o.held.len > 0 {
+        let held:Data = read_data(o.held);
+        if !compatible(held,src.feature_names[0..state.ndim as u64]) { return []; }
+        return measured(held,state,0);
+    }
+    return measured(src,state,2);
+}
+fn measured(src:Data,state:c.CentroidState,part:u64) -> (result:[[byte; up_to 4096]; up_to 1024])
+    capability records
+    effect structured_read authorized_by records
+    effect structured_write authorized_by records
+    effect sha256_digest authorized_by records
+ {
+    let report:c.EvalReport = c.evaluate_table(window(src,part),state);
+    if !report.ok || report.total == 0 { return []; }
+    let pages:[[byte; up_to 4096]; up_to 1024] = structured_encode(score(report,digest(src,part)));
+    return pages;
+}
+
+record Extra { label_names:[[byte; up_to 4096]; up_to 1024], classes:[[byte; up_to 4096]; up_to 1024], metrics:[[byte; up_to 4096]; up_to 1024] }
+record Prediction { label:i64, dist2:i64 }
+fn predict(o:Options,body:ArtifactBody,raw:[[byte; up_to 4096]; up_to 1024]) -> (result:PagedApplicationExit)
+    capability records
+    effect structured_read authorized_by records
+    effect structured_write authorized_by records
+    effect sha256_digest authorized_by records
+ {
+    let input:[[byte; up_to 4096]; up_to 1024] = [[91],o.features,[93]];
+    let features:[i64; up_to 4] = structured_decode(input,[]);
+    if features.len as i64 != body.state.ndim { return refused([102,101,97,116,117,114,101,32,97,114,105,116,121,32,109,105,115,109,97,116,99,104]); }
+    iterate i over features carrying padded:[i64;4] = [0;4] {
+        next padded = replace(padded,i,features[i]);
+    }
+    let rep:c.PredictOut = c.predict_row(body.state,padded);
+    if !rep.ok { return refused(reason_name(rep.reason)); }
+    let name:[byte; up_to 1024] = label_text(raw,rep.label);
+    let reply:[[byte; up_to 4096]; up_to 1024] = structured_encode(Prediction { label:rep.label,dist2:rep.dist2 });
+    let part:ids.Stream = extend(reply,[44,34,108,97,98,101,108,95,110,97,109,101,34,58]);
+    if name.len == 0 {
+        let missing:ids.Stream = ids.put(part,[110,117,108,108,125]);
+        return send(missing.parts[0..missing.count]);
+    }
+    let value:[[byte; up_to 4096]; up_to 1024] = structured_encode(name);
+    let final:ids.Stream = ids.put(ids.append(part,value),[125]);
+    return send(final.parts[0..final.count]);
+}
+record Evaluation { schema_version:[byte; up_to 64], artifact:[byte; up_to 1024], artifact_revision:i64, algorithm:[byte; up_to 256], dataset_digest:[byte; up_to 1024], dataset_rows:u64, correct:i64,total:i64,skipped:i64,accuracy_pm:i64,majority_baseline_pm:i64,majority_label:i64,confusion:[i64;16],decision:[byte; up_to 256],decision_reason:[byte; up_to 256] }
+fn evaluate(o:Options,body:ArtifactBody) -> (result:PagedApplicationExit)
+    capability records
+    effect structured_read authorized_by records
+    effect structured_write authorized_by records
+    effect sha256_digest authorized_by records
+ {
+    if o.file.len == 0 || o.root.len == 0 || o.root.len > 800 { return refused([109,105,115,115,105,110,103,32,102,105,108,101,32,111,114,32,105,110,118,97,108,105,100,32,114,111,111,116]); }
+    let src:Data = read_data(o.file);
+    if !compatible(src,body.feature_names) { return refused([102,101,97,116,117,114,101,32,115,99,104,101,109,97,32,109,105,115,109,97,116,99,104]); }
+    let tbl:t.Table = window(src,0);
+    let rep:c.EvalReport = c.evaluate_table(tbl,body.state);
+    if !rep.ok || rep.total == 0 { return refused(reason_name(rep.reason)); }
+    let hash:[byte; up_to 1024] = digest(src,0);
+    if hash.len != 71 { return refused([100,105,103,101,115,116,32,102,97,105,108,101,100]); }
+    let m:Score = score(rep,hash);
+    let report:Evaluation = Evaluation { schema_version:[109,110,99,115,46,108,101,97,114,110,45,101,118,97,108,117,97,116,105,111,110,47,49],artifact:body.name,artifact_revision:body.revision,algorithm:body.algorithm,dataset_digest:hash,dataset_rows:tbl.row_count,correct:m.correct,total:m.total,skipped:m.skipped,accuracy_pm:m.accuracy_pm,majority_baseline_pm:m.majority_baseline_pm,majority_label:m.majority_label,confusion:m.confusion,decision:m.decision,decision_reason:m.decision_reason };
+    let prefix:[byte; up_to 1024] = join(join(o.root,[47,101,118,97,108,117,97,116,105,111,110,115,47]),body.name);
+    let path:[byte; up_to 1024] = join(join(join(prefix,[45,101,118,97,108,45]),hash[7..15]),[46,106,115,111,110]);
+    let doc:[[byte; up_to 4096]; up_to 1024] = structured_encode(report);
+    if structured_publish(path,report.schema_version,doc,[]) == 0 { return refused([101,118,97,108,117,97,116,105,111,110,32,112,117,98,108,105,99,97,116,105,111,110,32,102,97,105,108,101,100]); }
+    let encoded:[[byte; up_to 4096]; up_to 1024] = structured_encode(path);
+    let reply:ids.Stream = ids.put(ids.append(extend(doc,[44,34,101,118,97,108,117,97,116,105,111,110,34,58]),encoded),[125]);
+    return send(reply.parts[0..reply.count]);
+}
+fn main(ctx:ApplicationContext) -> (result:PagedApplicationExit)
+    capability records
+    effect structured_read authorized_by records
+    effect structured_write authorized_by records
+    effect sha256_digest authorized_by records
+ {
+    let o:Options = options(ctx);
+    if !o.ok || o.pending.len > 0 { return refused([105,110,118,97,108,105,100,32,97,114,103,117,109,101,110,116,115]); }
+    if o.command == [116,114,97,105,110] { return train(o); }
+    if o.command == [101,108,105,103,105,98,108,101] { return eligible(o); }
+    if o.artifact.len == 0 { return refused([101,120,112,101,99,116,101,100,32,116,114,97,105,110,44,32,112,114,101,100,105,99,116,44,32,115,104,111,119,44,32,101,118,97,108,117,97,116,101,32,111,114,32,101,108,105,103,105,98,108,101]); }
+    let body:ArtifactBody = structured_read(o.artifact,[109,110,99,115,46,108,101,97,114,110,45,97,114,116,105,102,97,99,116,47,49]);
+    let s:c.CentroidState = body.state;
+    if !safe_name(body.name) || body.algorithm != [99,101,110,116,114,111,105,100,95,117,112,100,97,116,101] || body.operator != 0 || body.scope != 0 || body.timescale != 0 ||
+       s.ndim < 1 || s.ndim > 3 || s.ndim != body.feature_names.len as i64 || s.ndim != body.config.ndim || s.nclasses < 1 || s.nclasses > 4 ||
+       body.revision != s.revision || s.revision != body.train.rows_used || s.revision > 16 { return refused([105,110,118,97,108,105,100,32,97,114,116,105,102,97,99,116]); }
+    iterate i up_to 4 carrying total:i64 = 0 {
+        if s.counts[i] < 0 || s.counts[i] > 16 || (s.counts[i] > 0) != (i as i64 < s.nclasses) { return refused([105,110,118,97,108,105,100,32,99,111,117,110,116,115]); }
+        next total = total + s.counts[i];
+    }
+    if total != s.revision { return refused([105,110,118,97,108,105,100,32,114,101,118,105,115,105,111,110]); }
+    let extra:Extra = structured_project(o.artifact,[109,110,99,115,46,108,101,97,114,110,45,97,114,116,105,102,97,99,116,47,49],[123,34,99,108,97,115,115,101,115,34,58,123,34,106,115,111,110,95,112,97,103,101,115,34,58,116,114,117,101,125,44,34,108,97,98,101,108,95,110,97,109,101,115,34,58,123,34,106,115,111,110,95,112,97,103,101,115,34,58,116,114,117,101,125,44,34,109,101,116,114,105,99,115,34,58,123,34,106,115,111,110,95,112,97,103,101,115,34,58,116,114,117,101,125,125]);
+    if o.command == [112,114,101,100,105,99,116] { return predict(o,body,extra.label_names); }
+    if o.command == [101,118,97,108,117,97,116,101] { return evaluate(o,body); }
+    if o.command != [115,104,111,119] { return refused([117,110,107,110,111,119,110,32,99,111,109,109,97,110,100]); }
+    let encoded:[[byte; up_to 4096]; up_to 1024] = structured_encode(body);
+    let a:ids.Stream = ids.append(extend(encoded,[44,34,99,108,97,115,115,101,115,34,58]),extra.classes);
+    let b:ids.Stream = ids.append(ids.put(a,[44,34,108,97,98,101,108,95,110,97,109,101,115,34,58]),extra.label_names);
+    let doc:ids.Stream = ids.put(ids.append(ids.put(b,[44,34,109,101,116,114,105,99,115,34,58]),extra.metrics),[125]);
+    if !doc.complete { return refused([97,114,116,105,102,97,99,116,32,116,111,111,32,108,97,114,103,101]); }
+    return send(doc.parts[0..doc.count]);
+}

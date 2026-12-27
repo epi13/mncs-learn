@@ -1,0 +1,282 @@
+#!/usr/bin/env -S mncs-gen10 run-launcher
+{
+  "schema_version": "mncs.launcher/1",
+  "descriptor": "../applications/launcher.json",
+  "step_budget": 2000000,
+  "inspect_arguments": 1,
+  "routes": {
+    "command": {
+      "program": "@self",
+      "skip": 0,
+      "prefix": [
+        "run-app",
+        {
+          "relative": "../applications/command.json"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-test",
+          "root_env": "MNCS_TEST_ROOT",
+          "suffix": "native"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-stdlib",
+          "root_env": "MNCS_STDLIB_ROOT",
+          "suffix": "library"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-data",
+          "root_env": "MNCS_DATA_ROOT",
+          "suffix": "src"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-math",
+          "root_env": "MNCS_MATH_ROOT",
+          "suffix": "src"
+        },
+        "--grant-structured",
+        "records",
+        "--step-budget",
+        "128000000",
+        "--"
+      ]
+    },
+    "check": {
+      "program": "@self",
+      "skip": 1,
+      "prefix": [
+        "run-app",
+        {
+          "relative": "../applications/check.json"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-actions",
+          "root_env": "MNCS_ACTIONS_ROOT",
+          "suffix": "native"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-test",
+          "root_env": "MNCS_TEST_ROOT",
+          "suffix": "native"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-stdlib",
+          "root_env": "MNCS_STDLIB_ROOT",
+          "suffix": "library"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-data",
+          "root_env": "MNCS_DATA_ROOT",
+          "suffix": "src"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-math",
+          "root_env": "MNCS_MATH_ROOT",
+          "suffix": "src"
+        },
+        "--grant-structured",
+        "records",
+        "--step-budget",
+        "128000000",
+        "--grant-process",
+        {
+          "relative": "unset",
+          "override_env": "MNCS_COMPILER_GRANT"
+        },
+        "--",
+        {
+          "relative": "../../mncs-language/target/release/mncs",
+          "override_env": "MNCS_BIN"
+        },
+        {
+          "relative": "../../mncs-test",
+          "root_env": "MNCS_TEST_ROOT",
+          "suffix": "native"
+        },
+        {
+          "relative": "../../mncs-stdlib",
+          "root_env": "MNCS_STDLIB_ROOT",
+          "suffix": "library"
+        },
+        {
+          "relative": "../../mncs-data",
+          "root_env": "MNCS_DATA_ROOT",
+          "suffix": "src"
+        },
+        {
+          "relative": "../../mncs-math",
+          "root_env": "MNCS_MATH_ROOT",
+          "suffix": "src"
+        }
+      ]
+    },
+    "test-codes": {
+      "program": "@self",
+      "skip": 1,
+      "prefix": [
+        "test",
+        {
+          "relative": "../native/mncs/learn/codes.mncs"
+        },
+        "--library",
+        {
+          "relative": "../native"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-test",
+          "root_env": "MNCS_TEST_ROOT",
+          "suffix": "native"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-stdlib",
+          "root_env": "MNCS_STDLIB_ROOT",
+          "suffix": "library"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-data",
+          "root_env": "MNCS_DATA_ROOT",
+          "suffix": "src"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-math",
+          "root_env": "MNCS_MATH_ROOT",
+          "suffix": "src"
+        },
+        "--format",
+        "text"
+      ]
+    },
+    "test-contract": {
+      "program": "@self",
+      "skip": 1,
+      "prefix": [
+        "test",
+        {
+          "relative": "../native/mncs/learn/contract.mncs"
+        },
+        "--library",
+        {
+          "relative": "../native"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-test",
+          "root_env": "MNCS_TEST_ROOT",
+          "suffix": "native"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-stdlib",
+          "root_env": "MNCS_STDLIB_ROOT",
+          "suffix": "library"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-data",
+          "root_env": "MNCS_DATA_ROOT",
+          "suffix": "src"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-math",
+          "root_env": "MNCS_MATH_ROOT",
+          "suffix": "src"
+        },
+        "--format",
+        "text"
+      ]
+    },
+    "test-centroid": {
+      "program": "@self",
+      "skip": 1,
+      "prefix": [
+        "test",
+        {
+          "relative": "../native/mncs/learn/centroid.mncs"
+        },
+        "--library",
+        {
+          "relative": "../native"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-test",
+          "root_env": "MNCS_TEST_ROOT",
+          "suffix": "native"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-stdlib",
+          "root_env": "MNCS_STDLIB_ROOT",
+          "suffix": "library"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-data",
+          "root_env": "MNCS_DATA_ROOT",
+          "suffix": "src"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-math",
+          "root_env": "MNCS_MATH_ROOT",
+          "suffix": "src"
+        },
+        "--format",
+        "text"
+      ]
+    },
+    "test-lifecycle": {
+      "program": "@self",
+      "skip": 1,
+      "prefix": [
+        "test",
+        {
+          "relative": "../native/mncs/learn/lifecycle.mncs"
+        },
+        "--library",
+        {
+          "relative": "../native"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-test",
+          "root_env": "MNCS_TEST_ROOT",
+          "suffix": "native"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-stdlib",
+          "root_env": "MNCS_STDLIB_ROOT",
+          "suffix": "library"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-data",
+          "root_env": "MNCS_DATA_ROOT",
+          "suffix": "src"
+        },
+        "--library",
+        {
+          "relative": "../../mncs-math",
+          "root_env": "MNCS_MATH_ROOT",
+          "suffix": "src"
+        },
+        "--format",
+        "text"
+      ]
+    }
+  }
+}

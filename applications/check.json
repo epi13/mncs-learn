@@ -1,0 +1,16 @@
+{
+  "schema_version": "mncs.native-application/1",
+  "application_identity": "mncs.learn.check",
+  "source": "../native/mncs/learn/check.mncs",
+  "module": "mncs.learn.check",
+  "entry_function": "main",
+  "profile": "0.19",
+  "libraries": [
+    "../native"
+  ],
+  "environment_keys": [],
+  "required_capabilities": [
+    "records",
+    "compiler"
+  ]
+}

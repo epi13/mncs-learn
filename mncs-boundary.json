@@ -56,8 +56,8 @@
   },
   "bootstrap": {
     "contract_schema": "spec/mncs-learn-v0.schema.json",
-    "reference_runtime": "src/mncs_learn/reference.py",
-    "operator_catalog": "src/mncs_learn/operators.py",
-    "conformance_check": "scripts/mncs_learn_check.py"
+    "reference_runtime": "native/mncs/learn/lifecycle.mncs",
+    "operator_catalog": "spec/operators.json",
+    "conformance_check": "bin/mncs-learn check"
   }
 }

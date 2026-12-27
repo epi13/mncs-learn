@@ -1,0 +1,3 @@
+bin/mncs-learn text eol=lf
+*.mncs text eol=lf
+*.json text eol=lf

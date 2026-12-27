@@ -2,10 +2,7 @@ mncs 0.18;
 
 // mncs.learn.codes.v1 — the shared numeric vocabulary of mncs-learn.
 //
-// Every code below has a mirror in `tools/learn/codes.py` and in the
-// historical Python oracle (`src/mncs_learn/operators.py`). The native
-// functions are the authority; the mirrors exist only so the host can
-// speak the same numbers without re-deriving semantics.
+// The native contract and command share these codes.
 //
 // Scopes (mutation breadth): 0 internal, 1 relationship, 2 topology,
 // 3 routing. Timescales: 0 fast, 1 consolidation, 2 evolution.

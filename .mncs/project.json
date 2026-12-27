@@ -9,7 +9,7 @@
       {"contract": "learning-protocol", "version": "0.1", "kind": "mncs-library", "stability": "experimental", "fingerprint_sources": ["native/mncs/learn/"]}
     ],
     "consumes": [],
-    "tests": [{"test": "learn-check", "covers": ["learning-protocol"], "obligation": "self", "command": {"argv": ["python3", "scripts/mncs_learn_check.py", "--result-file", "target/learn-check.json"], "timeout_seconds": 600}}]
+    "tests": [{"test": "learn-check", "covers": ["learning-protocol"], "obligation": "self", "command": {"argv": ["bin/mncs-learn", "check", "--result-file", "target/learn-check.json"], "timeout_seconds": 600}}]
   }
 ,
   "projection_inventory": ".mncs/projections.json",

@@ -1,0 +1,257 @@
+{
+  "schema_version": "mncs.learn-operators/1",
+  "operators": [
+    {
+      "name": "gradient",
+      "scopes": [
+        "internal"
+      ],
+      "timescales": [
+        "consolidation",
+        "fast"
+      ],
+      "description": "Differentiable parameter optimization."
+    },
+    {
+      "name": "hebbian",
+      "scopes": [
+        "internal",
+        "relationship"
+      ],
+      "timescales": [
+        "fast"
+      ],
+      "description": "Strengthen co-activated state or relationships."
+    },
+    {
+      "name": "anti_hebbian",
+      "scopes": [
+        "internal",
+        "relationship"
+      ],
+      "timescales": [
+        "fast"
+      ],
+      "description": "Decorrelate or weaken co-activation."
+    },
+    {
+      "name": "bayesian_update",
+      "scopes": [
+        "internal"
+      ],
+      "timescales": [
+        "fast"
+      ],
+      "description": "Update probabilistic belief state."
+    },
+    {
+      "name": "prototype_update",
+      "scopes": [
+        "internal"
+      ],
+      "timescales": [
+        "fast"
+      ],
+      "description": "Add or move representative prototypes."
+    },
+    {
+      "name": "centroid_update",
+      "scopes": [
+        "internal"
+      ],
+      "timescales": [
+        "fast"
+      ],
+      "description": "Update cluster representative state."
+    },
+    {
+      "name": "nearest_neighbor",
+      "scopes": [
+        "internal"
+      ],
+      "timescales": [
+        "fast"
+      ],
+      "description": "Adapt instance-based reference state."
+    },
+    {
+      "name": "rule_induction",
+      "scopes": [
+        "internal"
+      ],
+      "timescales": [
+        "consolidation"
+      ],
+      "description": "Derive or revise symbolic rules."
+    },
+    {
+      "name": "threshold_adaptation",
+      "scopes": [
+        "internal",
+        "routing"
+      ],
+      "timescales": [
+        "fast"
+      ],
+      "description": "Adjust decision or activation thresholds."
+    },
+    {
+      "name": "state_transition_update",
+      "scopes": [
+        "internal"
+      ],
+      "timescales": [
+        "fast"
+      ],
+      "description": "Revise state-machine transitions."
+    },
+    {
+      "name": "graph_edge_update",
+      "scopes": [
+        "relationship"
+      ],
+      "timescales": [
+        "consolidation",
+        "fast"
+      ],
+      "description": "Create or revise graph relationships."
+    },
+    {
+      "name": "graph_pruning",
+      "scopes": [
+        "relationship",
+        "topology"
+      ],
+      "timescales": [
+        "consolidation"
+      ],
+      "description": "Remove low-value graph structure under policy."
+    },
+    {
+      "name": "reinforcement",
+      "scopes": [
+        "internal",
+        "relationship",
+        "routing"
+      ],
+      "timescales": [
+        "consolidation",
+        "fast"
+      ],
+      "description": "Adapt from reward or utility signals."
+    },
+    {
+      "name": "memorization",
+      "scopes": [
+        "internal"
+      ],
+      "timescales": [
+        "fast"
+      ],
+      "description": "Preserve evidence without implying generalization."
+    },
+    {
+      "name": "forgetting",
+      "scopes": [
+        "internal",
+        "relationship",
+        "topology"
+      ],
+      "timescales": [
+        "consolidation"
+      ],
+      "description": "Explicitly weaken or remove learned state."
+    },
+    {
+      "name": "temporal_decay",
+      "scopes": [
+        "internal",
+        "relationship",
+        "routing"
+      ],
+      "timescales": [
+        "consolidation"
+      ],
+      "description": "Reduce influence over time or non-use."
+    },
+    {
+      "name": "replay",
+      "scopes": [
+        "internal",
+        "relationship"
+      ],
+      "timescales": [
+        "consolidation"
+      ],
+      "description": "Re-present prior evidence for stabilization/integration."
+    },
+    {
+      "name": "distillation",
+      "scopes": [
+        "internal",
+        "topology"
+      ],
+      "timescales": [
+        "consolidation"
+      ],
+      "description": "Transfer behavior into another representation."
+    },
+    {
+      "name": "compression",
+      "scopes": [
+        "internal",
+        "topology"
+      ],
+      "timescales": [
+        "consolidation"
+      ],
+      "description": "Reduce representation cost while preserving utility."
+    },
+    {
+      "name": "node_split",
+      "scopes": [
+        "relationship",
+        "routing",
+        "topology"
+      ],
+      "timescales": [
+        "evolution"
+      ],
+      "description": "Specialize one node into descendants."
+    },
+    {
+      "name": "node_merge",
+      "scopes": [
+        "relationship",
+        "routing",
+        "topology"
+      ],
+      "timescales": [
+        "evolution"
+      ],
+      "description": "Reconcile nodes into a descendant."
+    },
+    {
+      "name": "route_update",
+      "scopes": [
+        "routing"
+      ],
+      "timescales": [
+        "consolidation",
+        "evolution",
+        "fast"
+      ],
+      "description": "Adapt evidence/activation routing."
+    },
+    {
+      "name": "no_learning",
+      "scopes": [],
+      "timescales": [
+        "consolidation",
+        "evolution",
+        "fast"
+      ],
+      "description": "Intentionally perform no durable adaptation."
+    }
+  ]
+}

@@ -11,7 +11,7 @@ mncs 0.18;
 // State: at most 4 classes, at most 4 feature dims (the table path uses
 // dims 0..2 with the label in column 3). A class centroid is
 // sums[d]/count[d] with truncating integer division (C semantics:
-// -13/2 = -6, verified by test and matched by the Python parity rule).
+// -13/2 = -6, verified by test and matched by the signed division test).
 // Every accumulation uses checked arithmetic: overflow returns a
 // structured reason, never a trap, never a NaN (there are no floats).
 //
@@ -346,7 +346,7 @@ test truncating_division_is_documented() -> (result: TestResult) {
 
 test single_class_and_zero_variance() -> (result: TestResult) {
     // Degenerate input is representable: one class, identical points.
-    // Prediction returns it; evaluation (host-side) shows the tie
+    // Prediction returns it; evaluation shows the tie
     // with the majority baseline instead of claiming generalization.
     let s0: StateOut = fresh_state(1);
     let s1: StateOut = train_row(s0.state, [4, 0, 0, 0], 9);
@@ -393,10 +393,10 @@ fn train_table(tbl: Table, state: CentroidState) -> (result: TrainReport) {
     if state.ndim < 1 || state.ndim > 3 {
         return TrainReport { state: state, rows_seen: 0, rows_used: 0, rows_skipped: 0, ok: false, reason: codes.reason_schema_mismatch() };
     }
-    let rows: [[Cell; 4]; 16] = tbl.rows;
+    let rows: [table.StoredRow; 16] = tbl.rows;
     let seed: TrainAcc = TrainAcc { state: state, seen: 0, used: 0, skipped: 0, ok: true, reason: codes.reason_ok() };
     iterate r over rows carrying acc: TrainAcc = seed {
-        next acc = train_table_row(acc, rows[r], r, tbl.row_count);
+        next acc = train_table_row(acc, rows[r].cells, r, tbl.row_count);
     }
     if !acc.ok {
         return TrainReport { state: acc.state, rows_seen: acc.seen, rows_used: acc.used, rows_skipped: acc.skipped, ok: false, reason: acc.reason };
@@ -450,12 +450,12 @@ fn evaluate_table(tbl: Table, state: CentroidState) -> (result: EvalReport) {
         let empty_conf3: [i64; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         return EvalReport { correct: 0, total: 0, skipped: 0, confusion: empty_conf3, majority_label: 0, majority_correct: 0, ok: false, reason: codes.reason_untrained() };
     }
-    let rows: [[Cell; 4]; 16] = tbl.rows;
+    let rows: [table.StoredRow; 16] = tbl.rows;
     let zero16: [i64; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     let zero5: [i64; 5] = [0, 0, 0, 0, 0];
     let seed: EvalAcc = EvalAcc { correct: 0, total: 0, skipped: 0, confusion: zero16, freq: zero5, unknown_ex: 0, has_unknown: false, ok: true, reason: codes.reason_ok() };
     iterate r over rows carrying acc: EvalAcc = seed {
-        next acc = eval_table_row(acc, state, rows[r], r, tbl.row_count);
+        next acc = eval_table_row(acc, state, rows[r].cells, r, tbl.row_count);
     }
     if !acc.ok {
         return EvalReport { correct: acc.correct, total: acc.total, skipped: acc.skipped, confusion: acc.confusion, majority_label: 0, majority_correct: 0, ok: false, reason: acc.reason };
@@ -469,7 +469,7 @@ fn evaluate_table(tbl: Table, state: CentroidState) -> (result: EvalReport) {
         next win = MajWin { slot: select(acc.freq[f] > win.count, f as i64, win.slot), count: select(acc.freq[f] > win.count, acc.freq[f], win.count) };
     }
     let ids: [i64; 4] = state.class_ids;
-    let maj_label: i64 = select(win.slot < 4, ids[win.slot as u64], acc.unknown_ex);
+    let maj_label: i64 = select(win.slot < 4, ids[select(win.slot < 4, win.slot, 0) as u64], acc.unknown_ex);
     return EvalReport { correct: acc.correct, total: acc.total, skipped: acc.skipped, confusion: acc.confusion, majority_label: maj_label, majority_correct: win.count, ok: true, reason: codes.reason_ok() };
 }
 
