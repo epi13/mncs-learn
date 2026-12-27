@@ -331,7 +331,7 @@ With `--evaluate` alone, every third row is held out before fitting. Supply
 `--held-out FILE` for a separate evaluation dataset. Feature order must match.
 `--ndim` selects a leading subset. The dataset uses one to three distinct
 feature names, up to sixteen rows of signed integers or nulls, integer labels,
-and an optional label-name map. Use letters, digits, underscores and hyphens for artifact names.
+and an optional label-name map (up to 4096 compact JSON bytes, with nonempty names up to 1024 bytes each). Use letters, digits, underscores and hyphens for artifact names.
 
 The launcher selects its compiler via PATH. For a different state root, create
 its artifacts and evaluations directories first and pass `--state-dir DIR` before

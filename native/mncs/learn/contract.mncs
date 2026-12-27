@@ -100,7 +100,7 @@ fn validate_observation(o: Observation) -> (result: LearnRep) {
     return rep_ok();
 }
 
-// Eligibility mirrors the Python oracle's LearningScheduler.eligible:
+// Eligibility checks rights before interpreting the capability:
 // rights first, then kind, then plasticity. No operator probing happens
 // here; selection is a separate step.
 fn check_eligible(cap: Capability, obs_kind: i64, rights_learn: bool) -> (result: LearnRep) {
@@ -110,6 +110,8 @@ fn check_eligible(cap: Capability, obs_kind: i64, rights_learn: bool) -> (result
     if obs_kind != cap.accepts_kind {
         return rep_err(codes.reason_ineligible_kind());
     }
+    let valid: LearnRep = validate_capability(cap);
+    if !valid.ok { return valid; }
     if cap.plast_cur_pm <= 0 {
         return rep_err(codes.reason_plasticity_zero());
     }

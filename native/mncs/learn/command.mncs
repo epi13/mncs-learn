@@ -1,6 +1,7 @@
 mncs 0.19;
 module mncs.learn.command;
 use mncs.std.application.v1 as app;
+use mncs.std.json_cursor.v1 as json;
 use mncs.std.byte_writer.v1 as w;
 use mncs.test.identity_pages as ids;
 use mncs.learn.centroid.v1 as c;
@@ -22,8 +23,8 @@ fn read_data(path: [byte; up_to 1024]) -> (result: Data)
     effect structured_read authorized_by records
     effect structured_write authorized_by records
     effect sha256_digest authorized_by records
- {
-    return structured_project(path,[109,110,99,115,46,108,101,97,114,110,45,100,97,116,97,115,101,116,47,49],[123,34,114,111,119,115,34,58,123,34,106,115,111,110,95,112,97,103,101,115,34,58,116,114,117,101,125,44,34,108,97,98,101,108,95,110,97,109,101,115,34,58,123,34,110,117,108,108,97,98,108,101,95,106,115,111,110,95,112,97,103,101,115,34,58,116,114,117,101,125,125]);
+{
+    return structured_project(path,[109,110,99,115,46,108,101,97,114,110,45,100,97,116,97,115,101,116,47,49],[123,34,114,111,119,115,34,58,123,34,106,115,111,110,95,112,97,103,101,115,34,58,116,114,117,101,125,44,34,108,97,98,101,108,95,110,97,109,101,115,34,58,123,34,111,112,116,105,111,110,97,108,95,106,115,111,110,95,112,97,103,101,115,34,58,116,114,117,101,125,125]);
 }
 fn blank() -> (result: t.Table) {
     let col: schema.ColumnSpec = schema.make_column([120,0,0,0,0,0,0,0],1,CellKind.Int,false);
@@ -32,14 +33,15 @@ fn blank() -> (result: t.Table) {
 
 // Input comes from the compiler's compact JSON projection. Decode each
 // integer independently so null remains Missing rather than becoming zero.
-record Cursor { row: u64, col: u64, start: u64, values: [Cell;4], data: t.Table }
+record RowCursor { row: u64, col: u64, start: u64, values: [Cell;4], data: t.Table }
 fn window(src: Data, part: u64) -> (result: t.Table)
     capability records
     effect structured_read authorized_by records
     effect structured_write authorized_by records
     effect sha256_digest authorized_by records
- {
+{
     let empty: t.Table = blank();
+    if !valid_names(labels(src.label_names)) { return empty; }
     if src.rows.len != 1 || src.labels.len == 0 || src.feature_names.len == 0 { return empty; }
     iterate f over src.feature_names carrying valid: bool = true {
         if src.feature_names[f].len == 0 { return empty; }
@@ -52,8 +54,8 @@ fn window(src: Data, part: u64) -> (result: t.Table)
     let s: [byte; up_to 4096] = src.rows[0];
     if s.len < 5 { return empty; }
     if s[0] != 91 || s[1] != 91 || s[s.len-1] != 93 { return empty; }
-    let seed: Cursor = Cursor { row:0, col:0, start:2, values:t.empty_row(), data:empty };
-    iterate i over s carrying cur: Cursor = seed {
+    let seed: RowCursor = RowCursor { row:0, col:0, start:2, values:t.empty_row(), data:empty };
+    iterate i over s carrying cur: RowCursor = seed {
         next cur = advance(cur,s,i,src,part,seed);
     }
     if cur.row != src.labels.len || cur.start != s.len+1 { return empty; }
@@ -64,34 +66,34 @@ fn read_cell(token: [byte; up_to 4096]) -> (result: Cell)
     effect structured_read authorized_by records
     effect structured_write authorized_by records
     effect sha256_digest authorized_by records
- {
+{
     if token == [110,117,108,108] { return cell.missing_cell(); }
     let input: [[byte; up_to 4096]; up_to 1024] = [token];
     let n: i64 = structured_decode(input,[]);
     return cell.int_cell(n);
 }
-fn advance(cur: Cursor, s: [byte; up_to 4096], i: u64, src: Data, part: u64, seed: Cursor) -> (result: Cursor)
+fn advance(cur: RowCursor, s: [byte; up_to 4096], i: u64, src: Data, part: u64, seed: RowCursor) -> (result: RowCursor)
     capability records
     effect structured_read authorized_by records
     effect structured_write authorized_by records
     effect sha256_digest authorized_by records
- {
-    let bad: Cursor = Cursor { ..seed, row:17, start:5000 };
+{
+    let bad: RowCursor = RowCursor { ..seed, row:17, start:5000 };
     if i < cur.start || (s[i] != 44 && s[i] != 93) { return cur; }
     if cur.row >= src.labels.len || cur.col >= src.feature_names.len || i == cur.start { return bad; }
     let token: [byte; up_to 4096] = s[cur.start..i];
     let item: Cell = read_cell(token);
     let cells: [Cell;4] = replace(cur.values,cur.col,item);
-    if s[i] == 44 { return Cursor { ..cur, col:cur.col+1, start:i+1, values:cells }; }
-        if cur.col+1 != src.feature_names.len { return bad; }
-        if i+2 != s.len {
-            if i+3 >= s.len { return bad; }
-            if s[i+1] != 44 || s[i+2] != 91 { return bad; }
-        }
-        let held: bool = (cur.row+1) % 3 == 0;
-        let keep: bool = part == 0 || (part == 1 && !held) || (part == 2 && held);
-        let pushed: t.PushOut = t.push_row(cur.data,replace(cells,3,cell.int_cell(src.labels[cur.row])));
-        return Cursor { ..seed, row:cur.row+1, start:i+3, data:select(keep,pushed.table,cur.data) };
+    if s[i] == 44 { return RowCursor { ..cur, col:cur.col+1, start:i+1, values:cells }; }
+    if cur.col+1 != src.feature_names.len { return bad; }
+    if i+2 != s.len {
+        if i+3 >= s.len { return bad; }
+        if s[i+1] != 44 || s[i+2] != 91 { return bad; }
+    }
+    let held: bool = (cur.row+1) % 3 == 0;
+    let keep: bool = part == 0 || (part == 1 && !held) || (part == 2 && held);
+    let pushed: t.PushOut = t.push_row(cur.data,replace(cells,3,cell.int_cell(src.labels[cur.row])));
+    return RowCursor { ..seed, row:cur.row+1, start:i+3, data:select(keep,pushed.table,cur.data) };
 }
 record Options { command:[byte; up_to 1024], root:[byte; up_to 1024], file:[byte; up_to 1024], artifact:[byte; up_to 1024], name:[byte; up_to 1024], held:[byte; up_to 1024], evaluate:bool, dims:[byte; up_to 1024], features:[byte; up_to 1024], capability_json:[byte; up_to 1024], kind:[byte; up_to 1024], rights:bool, pending:[byte; up_to 1024], ok:bool }
 fn option(o: Options, a: [byte; up_to 1024]) -> (result: Options) {
@@ -134,7 +136,6 @@ fn join(a:[byte; up_to 1024],b:[byte; up_to 1024]) -> (result:[byte; up_to 1024]
 }
 fn labels(raw:[[byte; up_to 4096]; up_to 1024]) -> (result:[[byte; up_to 4096]; up_to 1024]) {
     if raw.len == 0 { return [[123,125]]; }
-    if raw[0] == [110,117,108,108] { return [[123,125]]; }
     return raw;
 }
 fn digest(src: Data, part:u64) -> (result:[byte; up_to 1024])
@@ -142,7 +143,7 @@ fn digest(src: Data, part:u64) -> (result:[byte; up_to 1024])
     effect structured_read authorized_by records
     effect structured_write authorized_by records
     effect sha256_digest authorized_by records
- {
+{
     let names: [[byte; up_to 4096]; up_to 1024] = structured_encode(src.feature_names);
     let target: [[byte; up_to 4096]; up_to 1024] = structured_encode(src.labels);
     let a: ids.Stream = ids.append(ids.put(ids.empty(),[123,34,102,101,97,116,117,114,101,95,110,97,109,101,115,34,58]),names);
@@ -158,40 +159,56 @@ fn extend(encoded:[[byte; up_to 4096]; up_to 1024], suffix:[byte; up_to 4096]) -
     effect structured_read authorized_by records
     effect structured_write authorized_by records
     effect sha256_digest authorized_by records
- {
+{
     let pages:[[byte; up_to 4096]; up_to 1024] = canonical(encoded);
     let last:u64 = pages.len-1;
     let tail:[byte; up_to 4096] = pages[last];
     return ids.put(ids.put(ids.append(ids.empty(),pages[0..last]),tail[0..tail.len-1]),suffix);
+}
+// Validate compact object projections before matching a numeric label key.
+fn valid_names(raw:[[byte; up_to 4096]; up_to 1024]) -> (result:bool) {
+    if raw.len != 1 { return false; }
+    let s:[byte; up_to 4096] = raw[0];
+    if s.len < 2 { return false; }
+    if s[0] != 123 || s[s.len-1] != 125 { return false; }
+    iterate i over s carrying cursor:json.Cursor = json.init() {
+        let step:json.Cursor = json.feed_byte(cursor,s[i]);
+        if step.depth > 1 || !step.valid { return false; }
+        if step.token_event {
+            if step.token_kind == 2 && (step.string_length == 0 || step.string_length > 1024) { return false; }
+            if step.token_kind != 1 && step.token_kind != 2 && step.token_kind != 7 && step.token_kind != 9 { return false; }
+        }
+        next cursor = step;
+    }
+    return json.is_valid(cursor);
 }
 fn label_text(raw:[[byte; up_to 4096]; up_to 1024], id:i64) -> (result:[byte; up_to 1024])
     capability records
     effect structured_read authorized_by records
     effect structured_write authorized_by records
     effect sha256_digest authorized_by records
- {
+{
     let key:[byte; up_to 1024] = w.finish(w.put_i64(w.open(),id));
-    let pattern:[byte; up_to 1024] = join(join([34],key),[34,58]);
     let s:[byte; up_to 4096] = raw[0];
-    iterate i over s carrying found:bool = false {
-        if i+pattern.len <= s.len {
-            if s[i..i+pattern.len] == pattern {
+    iterate i over s carrying cursor:json.Cursor = json.init() {
+        let step:json.Cursor = json.feed_byte(cursor,s[i]);
+        if step.token_event && step.token_kind == 1 && step.key_length == key.len {
+            if step.key[0..key.len] == key {
                 let text:[byte; up_to 1024] = structured_decode(raw,join([47],key));
                 return text;
             }
         }
-        next found = found;
+        next cursor = step;
     }
     return [];
 }
-
 record Canonical { data:[[byte; up_to 4096]; up_to 1024] }
 fn canonical(pages:[[byte; up_to 4096]; up_to 1024]) -> (result:[[byte; up_to 4096]; up_to 1024])
     capability records
     effect structured_read authorized_by records
     effect structured_write authorized_by records
     effect sha256_digest authorized_by records
- {
+{
     let all:ids.Stream = ids.put(ids.append(ids.put(ids.empty(),[123,34,100,97,116,97,34,58]),pages),[125]);
     let doc:Canonical = structured_decode_project(all.parts[0..all.count],[],[123,34,100,97,116,97,34,58,123,34,97,115,99,105,105,95,106,115,111,110,95,112,97,103,101,115,34,58,116,114,117,101,125,125]);
     return doc.data;
@@ -257,7 +274,7 @@ fn eligible(o:Options) -> (result:PagedApplicationExit)
     effect structured_read authorized_by records
     effect structured_write authorized_by records
     effect sha256_digest authorized_by records
- {
+{
     if o.capability_json.len == 0 || o.kind.len == 0 { return refused([109,105,115,115,105,110,103,32,99,97,112,97,98,105,108,105,116,121,32,111,114,32,111,98,115,101,114,118,97,116,105,111,110,32,107,105,110,100]); }
     let input:[[byte; up_to 4096]; up_to 1024] = [o.capability_json];
     let kind:[[byte; up_to 4096]; up_to 1024] = [o.kind];
@@ -278,7 +295,7 @@ fn classes(state:c.CentroidState, names:[[byte; up_to 4096]; up_to 1024]) -> (re
     effect structured_read authorized_by records
     effect structured_write authorized_by records
     effect sha256_digest authorized_by records
- {
+{
     iterate i up_to 4 carrying parts:ids.Stream = ids.put(ids.empty(),[91]) {
         next parts = class_item(parts,state,names,i);
     }
@@ -289,7 +306,7 @@ fn class_item(parts:ids.Stream,state:c.CentroidState,names:[[byte; up_to 4096]; 
     effect structured_read authorized_by records
     effect structured_write authorized_by records
     effect sha256_digest authorized_by records
- {
+{
     if i as i64 >= state.nclasses { return parts; }
     let sums:[i64;4] = state.sums[i];
     let info:ClassInfo = ClassInfo { label:state.class_ids[i], count:state.counts[i], sums:sums[0..state.ndim as u64] };
@@ -307,7 +324,7 @@ fn train(o:Options) -> (result:PagedApplicationExit)
     effect structured_read authorized_by records
     effect structured_write authorized_by records
     effect sha256_digest authorized_by records
- {
+{
     if !safe_name(o.name) || o.file.len == 0 || o.root.len == 0 || o.root.len > 800 { return refused([105,110,118,97,108,105,100,32,110,97,109,101,44,32,114,111,111,116,32,111,114,32,100,97,116,97,115,101,116]); }
     let src:Data = read_data(o.file);
     let split:bool = o.evaluate && o.held.len == 0;
@@ -341,7 +358,7 @@ fn dimension(arg:[byte; up_to 1024], fallback:i64) -> (result:i64)
     effect structured_read authorized_by records
     effect structured_write authorized_by records
     effect sha256_digest authorized_by records
- {
+{
     if arg.len == 0 { return fallback; }
     let pages:[[byte; up_to 4096]; up_to 1024] = [arg];
     let n:i64 = structured_decode(pages,[]);
@@ -359,7 +376,7 @@ fn training_score(o:Options, src:Data, state:c.CentroidState) -> (result:[[byte;
     effect structured_read authorized_by records
     effect structured_write authorized_by records
     effect sha256_digest authorized_by records
- {
+{
     if !o.evaluate { return [[123,125]]; }
     if o.held.len > 0 {
         let held:Data = read_data(o.held);
@@ -373,7 +390,7 @@ fn measured(src:Data,state:c.CentroidState,part:u64) -> (result:[[byte; up_to 40
     effect structured_read authorized_by records
     effect structured_write authorized_by records
     effect sha256_digest authorized_by records
- {
+{
     let report:c.EvalReport = c.evaluate_table(window(src,part),state);
     if !report.ok || report.total == 0 { return []; }
     let pages:[[byte; up_to 4096]; up_to 1024] = structured_encode(score(report,digest(src,part)));
@@ -387,7 +404,7 @@ fn predict(o:Options,body:ArtifactBody,raw:[[byte; up_to 4096]; up_to 1024]) -> 
     effect structured_read authorized_by records
     effect structured_write authorized_by records
     effect sha256_digest authorized_by records
- {
+{
     let input:[[byte; up_to 4096]; up_to 1024] = [[91],o.features,[93]];
     let features:[i64; up_to 4] = structured_decode(input,[]);
     if features.len as i64 != body.state.ndim { return refused([102,101,97,116,117,114,101,32,97,114,105,116,121,32,109,105,115,109,97,116,99,104]); }
@@ -413,7 +430,7 @@ fn evaluate(o:Options,body:ArtifactBody) -> (result:PagedApplicationExit)
     effect structured_read authorized_by records
     effect structured_write authorized_by records
     effect sha256_digest authorized_by records
- {
+{
     if o.file.len == 0 || o.root.len == 0 || o.root.len > 800 { return refused([109,105,115,115,105,110,103,32,102,105,108,101,32,111,114,32,105,110,118,97,108,105,100,32,114,111,111,116]); }
     let src:Data = read_data(o.file);
     if !compatible(src,body.feature_names) { return refused([102,101,97,116,117,114,101,32,115,99,104,101,109,97,32,109,105,115,109,97,116,99,104]); }
@@ -437,7 +454,7 @@ fn main(ctx:ApplicationContext) -> (result:PagedApplicationExit)
     effect structured_read authorized_by records
     effect structured_write authorized_by records
     effect sha256_digest authorized_by records
- {
+{
     let o:Options = options(ctx);
     if !o.ok || o.pending.len > 0 { return refused([105,110,118,97,108,105,100,32,97,114,103,117,109,101,110,116,115]); }
     if o.command == [116,114,97,105,110] { return train(o); }
@@ -454,6 +471,7 @@ fn main(ctx:ApplicationContext) -> (result:PagedApplicationExit)
     }
     if total != s.revision { return refused([105,110,118,97,108,105,100,32,114,101,118,105,115,105,111,110]); }
     let extra:Extra = structured_project(o.artifact,[109,110,99,115,46,108,101,97,114,110,45,97,114,116,105,102,97,99,116,47,49],[123,34,99,108,97,115,115,101,115,34,58,123,34,106,115,111,110,95,112,97,103,101,115,34,58,116,114,117,101,125,44,34,108,97,98,101,108,95,110,97,109,101,115,34,58,123,34,106,115,111,110,95,112,97,103,101,115,34,58,116,114,117,101,125,44,34,109,101,116,114,105,99,115,34,58,123,34,106,115,111,110,95,112,97,103,101,115,34,58,116,114,117,101,125,125]);
+    if !valid_names(extra.label_names) { return refused([105,110,118,97,108,105,100,32,108,97,98,101,108,32,109,97,112]); }
     if o.command == [112,114,101,100,105,99,116] { return predict(o,body,extra.label_names); }
     if o.command == [101,118,97,108,117,97,116,101] { return evaluate(o,body); }
     if o.command != [115,104,111,119] { return refused([117,110,107,110,111,119,110,32,99,111,109,109,97,110,100]); }
