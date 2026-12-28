@@ -114,16 +114,29 @@ jobs:
           if bin/mncs-learn train --file examples/two-class.json --name refused --capability '{"model":1,"accepts_kind":0,"operator":2,"plasticity":[500,0,1000]}'; then exit 1; fi
           if bin/mncs-learn train --file examples/two-class.json --name refused --capability '{"model":1,"accepts_kind":0,"operator":0,"plasticity":[0,0,1000]}'; then exit 1; fi
           if bin/mncs-learn train --file examples/two-class.json --name refused --obs-kind 1; then exit 1; fi
-          # Memory-origin evidence correlation: positive control passes; claim:928dd mismatch & missing consent refuse
-          printf '{"schema_version":"mncs.learn.memory-evidence/1","observation_id":"observation:repeat-1","observation_identity":"observation:repeat-1","claim_id":"claim:128dd0","claim_version":1,"receipt_claim_id":"claim:128dd0","consent_learn":true,"stale":false,"uncertain":false,"superseded":false}\n' > target/ev-ok.json
-          bin/mncs-learn train --file examples/two-class.json --name memok --evidence target/ev-ok.json
-          jq '.receipt_claim_id="claim:928dd0"' target/ev-ok.json > target/ev-bad-receipt.json
-          if bin/mncs-learn train --file examples/two-class.json --name refused --evidence target/ev-bad-receipt.json; then exit 1; fi
-          jq '.consent_learn=false' target/ev-ok.json > target/ev-no-consent.json
-          if bin/mncs-learn train --file examples/two-class.json --name refused --evidence target/ev-no-consent.json; then exit 1; fi
-          # Structural artifact tampering rejected on reopen
+          # Governed evidence authorization: invented self-asserted evidence without source MUST fail
+          printf '{"schema_version":"mncs.learn.memory-evidence/1","observation_id":"observation:never-recorded","observation_identity":"observation:never-recorded","claim_id":"claim:never-recorded","claim_version":999,"receipt_claim_id":"claim:never-recorded","consent_learn":true,"stale":false,"uncertain":false,"superseded":false}\n' > target/ev-invented.json
+          if bin/mncs-learn train --file examples/two-class.json --name refused --evidence target/ev-invented.json; then exit 1; fi
+          dig=$(jq -r .dataset_digest state/artifacts/known-r4.json)
+          printf '{"schema_version":"mncs.learn.evidence-source/1","source_id":"memory:ci-01","grant_id":"grant:learn-ci","permitted_use":"learn","grant_active":true,"grant_expired":false,"dataset_digest":"%s","receipts":[{"receipt_id":"rcpt:0","observation_id":"obs:0","claim_id":"claim:0","claim_version":1,"stale":false,"uncertain":false,"superseded":false,"conflicting":false},{"receipt_id":"rcpt:1","observation_id":"obs:1","claim_id":"claim:1","claim_version":1,"stale":false,"uncertain":false,"superseded":false,"conflicting":false},{"receipt_id":"rcpt:2","observation_id":"obs:2","claim_id":"claim:2","claim_version":1,"stale":false,"uncertain":false,"superseded":false,"conflicting":false},{"receipt_id":"rcpt:3","observation_id":"obs:3","claim_id":"claim:3","claim_version":1,"stale":false,"uncertain":false,"superseded":false,"conflicting":false}]}\n' "$dig" > target/src-ok.json
+          printf '{"schema_version":"mncs.learn.evidence-bundle/1","dataset_digest":"%s","feature_names":["x","y"],"coverage_policy":"all_rows","bindings":[{"row_index":0,"observation_id":"obs:0","receipt_id":"rcpt:0","claim_id":"claim:0","claim_version":1,"label_source":"independent_label"},{"row_index":1,"observation_id":"obs:1","receipt_id":"rcpt:1","claim_id":"claim:1","claim_version":1,"label_source":"independent_label"},{"row_index":2,"observation_id":"obs:2","receipt_id":"rcpt:2","claim_id":"claim:2","claim_version":1,"label_source":"independent_label"},{"row_index":3,"observation_id":"obs:3","receipt_id":"rcpt:3","claim_id":"claim:3","claim_version":1,"label_source":"independent_label"}]}\n' "$dig" > target/ev-ok.json
+          bin/mncs-learn train --file examples/two-class.json --name memok --evidence target/ev-ok.json --evidence-source target/src-ok.json
+          jq '.bindings[0].claim_id="claim:1" | .bindings[1].claim_id="claim:0"' target/ev-ok.json > target/ev-swapped.json
+          if bin/mncs-learn train --file examples/two-class.json --name refused --evidence target/ev-swapped.json --evidence-source target/src-ok.json; then exit 1; fi
+          jq '.receipts[2].stale=true' target/src-ok.json > target/src-stale.json
+          if bin/mncs-learn train --file examples/two-class.json --name refused --evidence target/ev-ok.json --evidence-source target/src-stale.json; then exit 1; fi
+          jq '.permitted_use="read"' target/src-ok.json > target/src-read.json
+          if bin/mncs-learn train --file examples/two-class.json --name refused --evidence target/ev-ok.json --evidence-source target/src-read.json; then exit 1; fi
+          jq '.bindings=[.bindings[0]]' target/ev-ok.json > target/ev-partial.json
+          if bin/mncs-learn train --file examples/two-class.json --name refused --evidence target/ev-partial.json --evidence-source target/src-ok.json; then exit 1; fi
+          # Structural artifact tampering & strict hex/content digest verification rejected on reopen
           jq '.dataset_digest="bad"' tests/sample-r2.json > target/corrupt-digest.json
           if bin/mncs-learn predict --artifact target/corrupt-digest.json --features 1,2; then exit 1; fi
+          jq '.dataset_digest="sha256:zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"' state/artifacts/known-r4.json > target/bad-hex-digest.json
+          if bin/mncs-learn predict --artifact target/bad-hex-digest.json --features 12,0; then exit 1; fi
+          jq '.dataset_digest="sha256:0000000000000000000000000000000000000000000000000000000000000000"' state/artifacts/known-r4.json > target/mismatch-digest.json
+          if bin/mncs-learn predict --artifact target/mismatch-digest.json --verify-dataset examples/two-class.json --features 12,0; then exit 1; fi
+          bin/mncs-learn predict --artifact state/artifacts/known-r4.json --verify-dataset examples/two-class.json --features 12,0 | jq -e '.label == 1 and .dist2 == 1'
           test -z "$(find state/artifacts -name 'refused-*')"
 
   windows:

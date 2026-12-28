@@ -95,7 +95,7 @@ fn advance(cur: RowCursor, s: [byte; up_to 4096], i: u64, src: Data, part: u64, 
     let pushed: t.PushOut = t.push_row(cur.data,replace(cells,3,cell.int_cell(src.labels[cur.row])));
     return RowCursor { ..seed, row:cur.row+1, start:i+3, data:select(keep,pushed.table,cur.data) };
 }
-record Options { command:[byte; up_to 1024], root:[byte; up_to 1024], file:[byte; up_to 1024], artifact:[byte; up_to 1024], name:[byte; up_to 1024], held:[byte; up_to 1024], evaluate:bool, dims:[byte; up_to 1024], features:[byte; up_to 1024], capability_json:[byte; up_to 1024], kind:[byte; up_to 1024], evidence:[byte; up_to 1024], rights:bool, pending:[byte; up_to 1024], ok:bool }
+record Options { command:[byte; up_to 1024], root:[byte; up_to 1024], file:[byte; up_to 1024], artifact:[byte; up_to 1024], name:[byte; up_to 1024], held:[byte; up_to 1024], evaluate:bool, dims:[byte; up_to 1024], features:[byte; up_to 1024], capability_json:[byte; up_to 1024], kind:[byte; up_to 1024], evidence:[byte; up_to 1024], evidence_source:[byte; up_to 1024], verify_dataset:[byte; up_to 1024], rights:bool, pending:[byte; up_to 1024], ok:bool }
 fn option(o: Options, a: [byte; up_to 1024]) -> (result: Options) {
     let p: [byte; up_to 1024] = o.pending;
     let v: Options = Options { ..o, pending:[] };
@@ -109,6 +109,8 @@ fn option(o: Options, a: [byte; up_to 1024]) -> (result: Options) {
     if p == [45,45,99,97,112,97,98,105,108,105,116,121] { return Options { ..v, capability_json:a }; }
     if p == [45,45,111,98,115,45,107,105,110,100] { return Options { ..v, kind:a }; }
     if p == [45,45,101,118,105,100,101,110,99,101] { return Options { ..v, evidence:a }; }
+    if p == [45,45,101,118,105,100,101,110,99,101,45,115,111,117,114,99,101] { return Options { ..v, evidence_source:a }; }
+    if p == [45,45,118,101,114,105,102,121,45,100,97,116,97,115,101,116] { return Options { ..v, verify_dataset:a }; }
     if p.len > 0 { return Options { ..v, ok:false }; }
     if a == [45,45,110,111,45,114,105,103,104,116,115] { return Options { ..o, rights:false }; }
     if a == [45,45,101,118,97,108,117,97,116,101] { return Options { ..o, evaluate:true }; }
@@ -119,11 +121,20 @@ fn option(o: Options, a: [byte; up_to 1024]) -> (result: Options) {
     return Options { ..o, pending:a };
 }
 fn options(ctx: ApplicationContext) -> (result: Options) {
-    let seed: Options = Options { command:[],root:[115,116,97,116,101],file:[],artifact:[],name:[],held:[],evaluate:false,dims:[],features:[],capability_json:[],kind:[],evidence:[],rights:true,pending:[],ok:true };
+    let seed: Options = Options { command:[],root:[115,116,97,116,101],file:[],artifact:[],name:[],held:[],evaluate:false,dims:[],features:[],capability_json:[],kind:[],evidence:[],evidence_source:[],verify_dataset:[],rights:true,pending:[],ok:true };
     iterate i over ctx.argv carrying o: Options = seed {
         next o = option(o,ctx.argv[i]);
     }
     return o;
+}
+fn valid_sha256_digest(s: [byte; up_to 1024]) -> (result: bool) {
+    if s.len != 71 || s[0..7] != [115,104,97,50,53,54,58] { return false; }
+    let hex_part: [byte; up_to 1024] = s[7..71];
+    iterate i over hex_part carrying ok: bool = true {
+        let b: byte = hex_part[i];
+        next ok = ok && ((b >= 48 && b <= 57) || (b >= 97 && b <= 102));
+    }
+    return ok;
 }
 fn safe_name(s: [byte; up_to 1024]) -> (result: bool) {
     iterate i over s carrying ok: bool = true {
@@ -320,29 +331,87 @@ fn class_item(parts:ids.Stream,state:c.CentroidState,names:[[byte; up_to 4096]; 
     let encoded:[[byte; up_to 4096]; up_to 1024] = structured_encode(name);
     return ids.put(ids.append(body,encoded),[125]);
 }
-record MemoryEvidence {
-    schema_version: [byte; up_to 64],
+record SourceReceipt {
+    receipt_id: [byte; up_to 256],
     observation_id: [byte; up_to 256],
-    observation_identity: [byte; up_to 256],
     claim_id: [byte; up_to 256],
     claim_version: i64,
-    receipt_claim_id: [byte; up_to 256],
-    consent_learn: bool,
     stale: bool,
     uncertain: bool,
-    superseded: bool
+    superseded: bool,
+    conflicting: bool
 }
-fn check_memory_evidence(path: [byte; up_to 1024]) -> (result: k.LearnRep)
+record EvidenceSource {
+    schema_version: [byte; up_to 64],
+    source_id: [byte; up_to 256],
+    grant_id: [byte; up_to 256],
+    permitted_use: [byte; up_to 64],
+    grant_active: bool,
+    grant_expired: bool,
+    dataset_digest: [byte; up_to 1024],
+    receipts: [SourceReceipt; up_to 16]
+}
+record RowBinding {
+    row_index: u64,
+    observation_id: [byte; up_to 256],
+    receipt_id: [byte; up_to 256],
+    claim_id: [byte; up_to 256],
+    claim_version: i64,
+    label_source: [byte; up_to 64]
+}
+record EvidenceBundle {
+    schema_version: [byte; up_to 64],
+    dataset_digest: [byte; up_to 1024],
+    feature_names: [[byte; up_to 256]; up_to 3],
+    coverage_policy: [byte; up_to 64],
+    bindings: [RowBinding; up_to 16]
+}
+fn find_valid_receipt(receipts: [SourceReceipt; up_to 16], b: RowBinding) -> (result: bool) {
+    iterate i over receipts carrying matched: bool = false {
+        let r: SourceReceipt = receipts[i];
+        let hit: bool = r.receipt_id == b.receipt_id &&
+            r.observation_id == b.observation_id &&
+            r.claim_id == b.claim_id &&
+            r.claim_version == b.claim_version &&
+            !r.stale && !r.uncertain && !r.superseded && !r.conflicting;
+        next matched = matched || hit;
+    }
+    return matched;
+}
+fn verify_governed_evidence(
+    ev_path: [byte; up_to 1024],
+    src_path: [byte; up_to 1024],
+    actual_digest: [byte; up_to 1024],
+    expected_features: [[byte; up_to 256]; up_to 3],
+    row_count: u64
+) -> (result: k.LearnRep)
     capability records
     effect structured_read authorized_by records
     effect structured_write authorized_by records
     effect sha256_digest authorized_by records
 {
-    let ev: MemoryEvidence = structured_read(path, [109,110,99,115,46,108,101,97,114,110,46,109,101,109,111,114,121,45,101,118,105,100,101,110,99,101,47,49]);
-    if !ev.consent_learn { return k.rep_err(8); }
-    if ev.observation_id.len == 0 || ev.observation_id != ev.observation_identity { return k.rep_err(9); }
-    if ev.claim_id.len == 0 || ev.claim_version <= 0 || ev.receipt_claim_id != ev.claim_id { return k.rep_err(9); }
-    if ev.stale || ev.uncertain || ev.superseded { return k.rep_err(9); }
+    if ev_path.len == 0 && src_path.len == 0 { return k.rep_ok(); }
+    if ev_path.len == 0 || src_path.len == 0 { return k.rep_err(8); }
+    let src: EvidenceSource = structured_read(src_path, [109,110,99,115,46,108,101,97,114,110,46,101,118,105,100,101,110,99,101,45,115,111,117,114,99,101,47,49]);
+    let ev: EvidenceBundle = structured_read(ev_path, [109,110,99,115,46,108,101,97,114,110,46,101,118,105,100,101,110,99,101,45,98,117,110,100,108,101,47,49]);
+    if src.source_id.len == 0 || src.grant_id.len == 0 || !src.grant_active || src.grant_expired { return k.rep_err(8); }
+    if src.permitted_use != [108,101,97,114,110] { return k.rep_err(8); }
+    if !valid_sha256_digest(actual_digest) || !valid_sha256_digest(src.dataset_digest) || !valid_sha256_digest(ev.dataset_digest) { return k.rep_err(9); }
+    if src.dataset_digest != actual_digest || ev.dataset_digest != actual_digest { return k.rep_err(9); }
+    if ev.feature_names.len != expected_features.len { return k.rep_err(2); }
+    iterate fi over expected_features carrying f_ok: bool = true {
+        next f_ok = f_ok && ev.feature_names[fi] == expected_features[fi];
+    }
+    if !f_ok { return k.rep_err(2); }
+    if ev.coverage_policy != [97,108,108,95,114,111,119,115] || ev.bindings.len != row_count { return k.rep_err(9); }
+    iterate bi over ev.bindings carrying covered: [bool; 16] = [false; 16] {
+        let b: RowBinding = ev.bindings[bi];
+        if b.row_index >= row_count || covered[b.row_index] { return k.rep_err(9); }
+        if b.observation_id.len == 0 || b.receipt_id.len == 0 || b.claim_id.len == 0 || b.claim_version <= 0 { return k.rep_err(9); }
+        if b.label_source != [105,110,100,101,112,101,110,100,101,110,116,95,108,97,98,101,108] { return k.rep_err(9); }
+        if !find_valid_receipt(src.receipts, b) { return k.rep_err(9); }
+        next covered = replace(covered, b.row_index, true);
+    }
     return k.rep_ok();
 }
 fn check_train_eligibility(o: Options) -> (result: k.LearnRep)
@@ -352,10 +421,7 @@ fn check_train_eligibility(o: Options) -> (result: k.LearnRep)
     effect sha256_digest authorized_by records
 {
     if !o.rights { return k.rep_err(8); }
-    if o.evidence.len > 0 {
-        let ev_rep: k.LearnRep = check_memory_evidence(o.evidence);
-        if !ev_rep.ok { return ev_rep; }
-    }
+    if (o.evidence.len > 0) != (o.evidence_source.len > 0) { return k.rep_err(8); }
     let obs: i64 = select(o.kind.len > 0, dimension(o.kind, 0), 0);
     if o.capability_json.len > 0 {
         let input: [[byte; up_to 4096]; up_to 1024] = [o.capability_json];
@@ -382,12 +448,15 @@ fn train(o:Options) -> (result:PagedApplicationExit)
     let batch:t.Table = window(src,select(split,1,0));
     let n:i64 = dimension(o.dims,src.feature_names.len as i64);
     if n < 1 || n > src.feature_names.len as i64 { return refused([105,110,118,97,108,105,100,32,102,101,97,116,117,114,101,32,119,105,100,116,104]); }
+    let data_digest:[byte; up_to 1024] = digest(src,select(split,1,0));
+    let ev_check: k.LearnRep = verify_governed_evidence(o.evidence, o.evidence_source, data_digest, src.feature_names[0..n as u64], batch.row_count);
+    if !ev_check.ok { return refused(reason_name(ev_check.reason)); }
     let seed:c.StateOut = c.fresh_state(n);
     let fit:c.TrainReport = c.train_table(batch,seed.state);
     if !fit.ok { return refused(reason_name(fit.reason)); }
     let s:c.CentroidState = fit.state;
     let counts:TrainCounts = TrainCounts { rows_seen:fit.rows_seen,rows_used:fit.rows_used,rows_skipped:fit.rows_skipped };
-    let body:ArtifactBody = ArtifactBody { schema_version:[109,110,99,115,46,108,101,97,114,110,45,97,114,116,105,102,97,99,116,47,49],name:o.name,algorithm:[99,101,110,116,114,111,105,100,95,117,112,100,97,116,101],operator:0,scope:0,timescale:0,feature_names:src.feature_names[0..n as u64],state:s,dataset_digest:digest(src,select(split,1,0)),dataset_rows:batch.row_count,config:Config { ndim:n },train:counts,revision:s.revision };
+    let body:ArtifactBody = ArtifactBody { schema_version:[109,110,99,115,46,108,101,97,114,110,45,97,114,116,105,102,97,99,116,47,49],name:o.name,algorithm:[99,101,110,116,114,111,105,100,95,117,112,100,97,116,101],operator:0,scope:0,timescale:0,feature_names:src.feature_names[0..n as u64],state:s,dataset_digest:data_digest,dataset_rows:batch.row_count,config:Config { ndim:n },train:counts,revision:s.revision };
     let metrics:[[byte; up_to 4096]; up_to 1024] = training_score(o,src,s);
     if metrics.len == 0 { return refused([105,110,118,97,108,105,100,32,111,114,32,101,109,112,116,121,32,104,111,108,100,111,117,116]); }
     let names:[[byte; up_to 4096]; up_to 1024] = labels(src.label_names);
@@ -516,9 +585,17 @@ fn main(ctx:ApplicationContext) -> (result:PagedApplicationExit)
     if !safe_name(body.name) || body.algorithm != [99,101,110,116,114,111,105,100,95,117,112,100,97,116,101] || body.operator != 0 || body.scope != 0 || body.timescale != 0 ||
        s.ndim < 1 || s.ndim > 3 || s.ndim != body.feature_names.len as i64 || s.ndim != body.config.ndim || s.nclasses < 1 || s.nclasses > 4 ||
        body.revision != s.revision || s.revision != body.train.rows_used || s.revision > 16 ||
-       body.dataset_digest.len != 71 || body.dataset_digest[0..7] != [115,104,97,50,53,54,58] ||
+       !valid_sha256_digest(body.dataset_digest) ||
        body.train.rows_skipped < 0 || body.train.rows_seen != body.train.rows_used + body.train.rows_skipped ||
        body.dataset_rows != body.train.rows_seen as u64 { return refused([105,110,118,97,108,105,100,32,97,114,116,105,102,97,99,116]); }
+    if o.verify_dataset.len > 0 {
+        let vsrc: Data = read_data(o.verify_dataset);
+        let d_full: [byte; up_to 1024] = digest(vsrc, 0);
+        let d_split: [byte; up_to 1024] = digest(vsrc, 1);
+        if body.dataset_digest != d_full && body.dataset_digest != d_split {
+            return refused([100,97,116,97,115,101,116,95,100,105,103,101,115,116,95,109,105,115,109,97,116,99,104]);
+        }
+    }
     iterate i up_to 4 carrying total:i64 = 0 {
         if s.counts[i] < 0 || s.counts[i] > 16 || (s.counts[i] > 0) != (i as i64 < s.nclasses) { return refused([105,110,118,97,108,105,100,32,99,111,117,110,116,115]); }
         if i as i64 < s.nclasses {
