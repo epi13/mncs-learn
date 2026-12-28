@@ -84,3 +84,18 @@ built; Automation remains the scheduling owner.
   Python parity rule.
 - Zero-initialized class slots vs label 0: `find_class` searches only
   live slots (caught by the known-answer suite, regression-covered).
+- `train` now enforces rights (`--no-rights`), capability plasticity
+  (frozen learner `plast_cur_pm <= 0`), `no_learning` operator refusal,
+  and observation kind eligibility directly on training requests.
+- Added typed `mncs.learn.memory-evidence/1` (`--evidence`) boundary
+  enforcing explicit consent (`consent_learn`), receipt-to-claim
+  correlation (`receipt_claim_id == claim_id`), observation correlation,
+  and refusal of stale/uncertain/superseded Memory claims.
+- Tightened artifact reopen validation (`dataset_digest` prefix/length,
+  `rows_seen == rows_used + rows_skipped`, unique non-negative class IDs,
+  zero unused `sums`).
+- Evaluated `mncs-store@935a770` native backend: evaluated artifacts with
+  full metrics (`known-r4.json`) exceed Store's 1,024-byte native chunk
+  limit (un-evaluated `sample-r2.json` is 641 bytes), so Learn retains
+  atomic `structured_publish` persistence until Store supports multi-KiB
+  native chunks.

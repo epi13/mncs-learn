@@ -95,7 +95,7 @@ fn advance(cur: RowCursor, s: [byte; up_to 4096], i: u64, src: Data, part: u64, 
     let pushed: t.PushOut = t.push_row(cur.data,replace(cells,3,cell.int_cell(src.labels[cur.row])));
     return RowCursor { ..seed, row:cur.row+1, start:i+3, data:select(keep,pushed.table,cur.data) };
 }
-record Options { command:[byte; up_to 1024], root:[byte; up_to 1024], file:[byte; up_to 1024], artifact:[byte; up_to 1024], name:[byte; up_to 1024], held:[byte; up_to 1024], evaluate:bool, dims:[byte; up_to 1024], features:[byte; up_to 1024], capability_json:[byte; up_to 1024], kind:[byte; up_to 1024], rights:bool, pending:[byte; up_to 1024], ok:bool }
+record Options { command:[byte; up_to 1024], root:[byte; up_to 1024], file:[byte; up_to 1024], artifact:[byte; up_to 1024], name:[byte; up_to 1024], held:[byte; up_to 1024], evaluate:bool, dims:[byte; up_to 1024], features:[byte; up_to 1024], capability_json:[byte; up_to 1024], kind:[byte; up_to 1024], evidence:[byte; up_to 1024], rights:bool, pending:[byte; up_to 1024], ok:bool }
 fn option(o: Options, a: [byte; up_to 1024]) -> (result: Options) {
     let p: [byte; up_to 1024] = o.pending;
     let v: Options = Options { ..o, pending:[] };
@@ -108,6 +108,7 @@ fn option(o: Options, a: [byte; up_to 1024]) -> (result: Options) {
     if p == [45,45,102,101,97,116,117,114,101,115] { return Options { ..v, features:a }; }
     if p == [45,45,99,97,112,97,98,105,108,105,116,121] { return Options { ..v, capability_json:a }; }
     if p == [45,45,111,98,115,45,107,105,110,100] { return Options { ..v, kind:a }; }
+    if p == [45,45,101,118,105,100,101,110,99,101] { return Options { ..v, evidence:a }; }
     if p.len > 0 { return Options { ..v, ok:false }; }
     if a == [45,45,110,111,45,114,105,103,104,116,115] { return Options { ..o, rights:false }; }
     if a == [45,45,101,118,97,108,117,97,116,101] { return Options { ..o, evaluate:true }; }
@@ -118,7 +119,7 @@ fn option(o: Options, a: [byte; up_to 1024]) -> (result: Options) {
     return Options { ..o, pending:a };
 }
 fn options(ctx: ApplicationContext) -> (result: Options) {
-    let seed: Options = Options { command:[],root:[115,116,97,116,101],file:[],artifact:[],name:[],held:[],evaluate:false,dims:[],features:[],capability_json:[],kind:[],rights:true,pending:[],ok:true };
+    let seed: Options = Options { command:[],root:[115,116,97,116,101],file:[],artifact:[],name:[],held:[],evaluate:false,dims:[],features:[],capability_json:[],kind:[],evidence:[],rights:true,pending:[],ok:true };
     iterate i over ctx.argv carrying o: Options = seed {
         next o = option(o,ctx.argv[i]);
     }
@@ -319,6 +320,54 @@ fn class_item(parts:ids.Stream,state:c.CentroidState,names:[[byte; up_to 4096]; 
     let encoded:[[byte; up_to 4096]; up_to 1024] = structured_encode(name);
     return ids.put(ids.append(body,encoded),[125]);
 }
+record MemoryEvidence {
+    schema_version: [byte; up_to 64],
+    observation_id: [byte; up_to 256],
+    observation_identity: [byte; up_to 256],
+    claim_id: [byte; up_to 256],
+    claim_version: i64,
+    receipt_claim_id: [byte; up_to 256],
+    consent_learn: bool,
+    stale: bool,
+    uncertain: bool,
+    superseded: bool
+}
+fn check_memory_evidence(path: [byte; up_to 1024]) -> (result: k.LearnRep)
+    capability records
+    effect structured_read authorized_by records
+    effect structured_write authorized_by records
+    effect sha256_digest authorized_by records
+{
+    let ev: MemoryEvidence = structured_read(path, [109,110,99,115,46,108,101,97,114,110,46,109,101,109,111,114,121,45,101,118,105,100,101,110,99,101,47,49]);
+    if !ev.consent_learn { return k.rep_err(8); }
+    if ev.observation_id.len == 0 || ev.observation_id != ev.observation_identity { return k.rep_err(9); }
+    if ev.claim_id.len == 0 || ev.claim_version <= 0 || ev.receipt_claim_id != ev.claim_id { return k.rep_err(9); }
+    if ev.stale || ev.uncertain || ev.superseded { return k.rep_err(9); }
+    return k.rep_ok();
+}
+fn check_train_eligibility(o: Options) -> (result: k.LearnRep)
+    capability records
+    effect structured_read authorized_by records
+    effect structured_write authorized_by records
+    effect sha256_digest authorized_by records
+{
+    if !o.rights { return k.rep_err(8); }
+    if o.evidence.len > 0 {
+        let ev_rep: k.LearnRep = check_memory_evidence(o.evidence);
+        if !ev_rep.ok { return ev_rep; }
+    }
+    let obs: i64 = select(o.kind.len > 0, dimension(o.kind, 0), 0);
+    if o.capability_json.len > 0 {
+        let input: [[byte; up_to 4096]; up_to 1024] = [o.capability_json];
+        let cap: InputCapability = structured_decode_project(input,[],[123,34,99,108,97,115,115,95,99,111,100,101,34,58,48,44,34,116,105,109,101,115,99,97,108,101,34,58,48,44,34,115,99,111,112,101,34,58,48,125]);
+        let rep: k.LearnRep = k.check_eligible(k.Capability { model:cap.model,class_code:cap.class_code,accepts_kind:cap.accepts_kind,operator:cap.operator,scope:cap.scope,timescale:cap.timescale,plast_cur_pm:cap.plasticity[0],plast_min_pm:cap.plasticity[1],plast_max_pm:cap.plasticity[2] },obs,o.rights);
+        if !rep.ok { return rep; }
+        if cap.operator == 2 { return k.rep_err(14); }
+        return k.rep_ok();
+    }
+    if obs != 0 { return k.rep_err(9); }
+    return k.rep_ok();
+}
 fn train(o:Options) -> (result:PagedApplicationExit)
     capability records
     effect structured_read authorized_by records
@@ -326,6 +375,8 @@ fn train(o:Options) -> (result:PagedApplicationExit)
     effect sha256_digest authorized_by records
 {
     if !safe_name(o.name) || o.file.len == 0 || o.root.len == 0 || o.root.len > 800 { return refused([105,110,118,97,108,105,100,32,110,97,109,101,44,32,114,111,111,116,32,111,114,32,100,97,116,97,115,101,116]); }
+    let elig: k.LearnRep = check_train_eligibility(o);
+    if !elig.ok { return refused(reason_name(elig.reason)); }
     let src:Data = read_data(o.file);
     let split:bool = o.evaluate && o.held.len == 0;
     let batch:t.Table = window(src,select(split,1,0));
@@ -464,9 +515,23 @@ fn main(ctx:ApplicationContext) -> (result:PagedApplicationExit)
     let s:c.CentroidState = body.state;
     if !safe_name(body.name) || body.algorithm != [99,101,110,116,114,111,105,100,95,117,112,100,97,116,101] || body.operator != 0 || body.scope != 0 || body.timescale != 0 ||
        s.ndim < 1 || s.ndim > 3 || s.ndim != body.feature_names.len as i64 || s.ndim != body.config.ndim || s.nclasses < 1 || s.nclasses > 4 ||
-       body.revision != s.revision || s.revision != body.train.rows_used || s.revision > 16 { return refused([105,110,118,97,108,105,100,32,97,114,116,105,102,97,99,116]); }
+       body.revision != s.revision || s.revision != body.train.rows_used || s.revision > 16 ||
+       body.dataset_digest.len != 71 || body.dataset_digest[0..7] != [115,104,97,50,53,54,58] ||
+       body.train.rows_skipped < 0 || body.train.rows_seen != body.train.rows_used + body.train.rows_skipped ||
+       body.dataset_rows != body.train.rows_seen as u64 { return refused([105,110,118,97,108,105,100,32,97,114,116,105,102,97,99,116]); }
     iterate i up_to 4 carrying total:i64 = 0 {
         if s.counts[i] < 0 || s.counts[i] > 16 || (s.counts[i] > 0) != (i as i64 < s.nclasses) { return refused([105,110,118,97,108,105,100,32,99,111,117,110,116,115]); }
+        if i as i64 < s.nclasses {
+            if s.class_ids[i] < 0 { return refused([105,110,118,97,108,105,100,32,99,108,97,115,115,32,105,100]); }
+            iterate p up_to 4 carrying dup:bool = false {
+                if p < i && s.class_ids[p] == s.class_ids[i] { return refused([100,117,112,108,105,99,97,116,101,32,99,108,97,115,115,32,105,100]); }
+                next dup = dup;
+            }
+        }
+        iterate d up_to 4 carrying zero_ok:bool = true {
+            if (i as i64 >= s.nclasses || d as i64 >= s.ndim) && s.sums[i][d] != 0 { return refused([105,110,118,97,108,105,100,32,115,117,109,115]); }
+            next zero_ok = zero_ok;
+        }
         next total = total + s.counts[i];
     }
     if total != s.revision { return refused([105,110,118,97,108,105,100,32,114,101,118,105,115,105,111,110]); }

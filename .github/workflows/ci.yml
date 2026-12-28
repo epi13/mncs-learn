@@ -109,6 +109,21 @@ jobs:
             jq "$filter" examples/sample.json > target/invalid.json
             if bin/mncs-learn train --file target/invalid.json --name refused; then exit 1; fi
           done
+          # Enforce rights, no_learning, frozen learner, and bad obs-kind directly on train
+          if bin/mncs-learn train --file examples/two-class.json --name refused --no-rights; then exit 1; fi
+          if bin/mncs-learn train --file examples/two-class.json --name refused --capability '{"model":1,"accepts_kind":0,"operator":2,"plasticity":[500,0,1000]}'; then exit 1; fi
+          if bin/mncs-learn train --file examples/two-class.json --name refused --capability '{"model":1,"accepts_kind":0,"operator":0,"plasticity":[0,0,1000]}'; then exit 1; fi
+          if bin/mncs-learn train --file examples/two-class.json --name refused --obs-kind 1; then exit 1; fi
+          # Memory-origin evidence correlation: positive control passes; claim:928dd mismatch & missing consent refuse
+          printf '{"schema_version":"mncs.learn.memory-evidence/1","observation_id":"observation:repeat-1","observation_identity":"observation:repeat-1","claim_id":"claim:128dd0","claim_version":1,"receipt_claim_id":"claim:128dd0","consent_learn":true,"stale":false,"uncertain":false,"superseded":false}\n' > target/ev-ok.json
+          bin/mncs-learn train --file examples/two-class.json --name memok --evidence target/ev-ok.json
+          jq '.receipt_claim_id="claim:928dd0"' target/ev-ok.json > target/ev-bad-receipt.json
+          if bin/mncs-learn train --file examples/two-class.json --name refused --evidence target/ev-bad-receipt.json; then exit 1; fi
+          jq '.consent_learn=false' target/ev-ok.json > target/ev-no-consent.json
+          if bin/mncs-learn train --file examples/two-class.json --name refused --evidence target/ev-no-consent.json; then exit 1; fi
+          # Structural artifact tampering rejected on reopen
+          jq '.dataset_digest="bad"' tests/sample-r2.json > target/corrupt-digest.json
+          if bin/mncs-learn predict --artifact target/corrupt-digest.json --features 1,2; then exit 1; fi
           test -z "$(find state/artifacts -name 'refused-*')"
 
   windows:
