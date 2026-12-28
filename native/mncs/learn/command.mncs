@@ -95,7 +95,7 @@ fn advance(cur: RowCursor, s: [byte; up_to 4096], i: u64, src: Data, part: u64, 
     let pushed: t.PushOut = t.push_row(cur.data,replace(cells,3,cell.int_cell(src.labels[cur.row])));
     return RowCursor { ..seed, row:cur.row+1, start:i+3, data:select(keep,pushed.table,cur.data) };
 }
-record Options { command:[byte; up_to 1024], root:[byte; up_to 1024], file:[byte; up_to 1024], artifact:[byte; up_to 1024], name:[byte; up_to 1024], held:[byte; up_to 1024], evaluate:bool, dims:[byte; up_to 1024], features:[byte; up_to 1024], capability_json:[byte; up_to 1024], kind:[byte; up_to 1024], evidence:[byte; up_to 1024], evidence_source:[byte; up_to 1024], verify_dataset:[byte; up_to 1024], rights:bool, pending:[byte; up_to 1024], ok:bool }
+record Options { command:[byte; up_to 1024], root:[byte; up_to 1024], file:[byte; up_to 1024], artifact:[byte; up_to 1024], name:[byte; up_to 1024], held:[byte; up_to 1024], evaluate:bool, dims:[byte; up_to 1024], features:[byte; up_to 1024], capability_json:[byte; up_to 1024], kind:[byte; up_to 1024], evidence:[byte; up_to 1024], evidence_source:[byte; up_to 1024], verify_dataset:[byte; up_to 1024], receipt_out:[byte; up_to 1024], rights:bool, pending:[byte; up_to 1024], ok:bool }
 fn option(o: Options, a: [byte; up_to 1024]) -> (result: Options) {
     let p: [byte; up_to 1024] = o.pending;
     let v: Options = Options { ..o, pending:[] };
@@ -111,6 +111,7 @@ fn option(o: Options, a: [byte; up_to 1024]) -> (result: Options) {
     if p == [45,45,101,118,105,100,101,110,99,101] { return Options { ..v, evidence:a }; }
     if p == [45,45,101,118,105,100,101,110,99,101,45,115,111,117,114,99,101] { return Options { ..v, evidence_source:a }; }
     if p == [45,45,118,101,114,105,102,121,45,100,97,116,97,115,101,116] { return Options { ..v, verify_dataset:a }; }
+    if p == [45,45,114,101,99,101,105,112,116,45,111,117,116] { return Options { ..v, receipt_out:a }; }
     if p.len > 0 { return Options { ..v, ok:false }; }
     if a == [45,45,110,111,45,114,105,103,104,116,115] { return Options { ..o, rights:false }; }
     if a == [45,45,101,118,97,108,117,97,116,101] { return Options { ..o, evaluate:true }; }
@@ -121,11 +122,19 @@ fn option(o: Options, a: [byte; up_to 1024]) -> (result: Options) {
     return Options { ..o, pending:a };
 }
 fn options(ctx: ApplicationContext) -> (result: Options) {
-    let seed: Options = Options { command:[],root:[115,116,97,116,101],file:[],artifact:[],name:[],held:[],evaluate:false,dims:[],features:[],capability_json:[],kind:[],evidence:[],evidence_source:[],verify_dataset:[],rights:true,pending:[],ok:true };
+    let seed: Options = Options { command:[],root:[115,116,97,116,101],file:[],artifact:[],name:[],held:[],evaluate:false,dims:[],features:[],capability_json:[],kind:[],evidence:[],evidence_source:[],verify_dataset:[],receipt_out:[],rights:true,pending:[],ok:true };
     iterate i over ctx.argv carrying o: Options = seed {
         next o = option(o,ctx.argv[i]);
     }
     return o;
+}
+fn env_value(ctx: ApplicationContext, key: [byte; up_to 256]) -> (result: [byte; up_to 1024]) {
+    let empty: [byte; up_to 1024] = [];
+    iterate i over ctx.environment carrying found: [byte; up_to 1024] = empty {
+        let e: EnvironmentEntry = ctx.environment[i];
+        next found = select(e.key == key, e.value, found);
+    }
+    return found;
 }
 fn valid_sha256_digest(s: [byte; up_to 1024]) -> (result: bool) {
     if s.len != 71 || s[0..7] != [115,104,97,50,53,54,58] { return false; }
@@ -344,12 +353,35 @@ record SourceReceipt {
 record EvidenceSource {
     schema_version: [byte; up_to 64],
     source_id: [byte; up_to 256],
+    policy_id: [byte; up_to 128],
+    snapshot_digest: [byte; up_to 128],
+    participant: [byte; up_to 128],
     grant_id: [byte; up_to 256],
     permitted_use: [byte; up_to 64],
     grant_active: bool,
     grant_expired: bool,
+    valid_from: i64,
+    valid_until: i64,
     dataset_digest: [byte; up_to 1024],
     receipts: [SourceReceipt; up_to 16]
+}
+record AuthorityPin {
+    schema_version: [byte; up_to 64],
+    provider_id: [byte; up_to 256],
+    policy_id: [byte; up_to 128],
+    snapshot_digest: [byte; up_to 128],
+    decision_digest: [byte; up_to 128],
+    source_sha256: [byte; up_to 128],
+    outcome: [byte; up_to 32],
+    eligible: [byte; up_to 32],
+    coordination: [byte; up_to 32],
+    freshness: [byte; up_to 32],
+    participant: [byte; up_to 128],
+    permitted_use: [byte; up_to 64],
+    dataset_digest: [byte; up_to 1024],
+    observed_at: i64,
+    valid_from: i64,
+    valid_until: i64
 }
 record RowBinding {
     row_index: u64,
@@ -361,10 +393,42 @@ record RowBinding {
 }
 record EvidenceBundle {
     schema_version: [byte; up_to 64],
+    participant: [byte; up_to 128],
+    intent: [byte; up_to 128],
     dataset_digest: [byte; up_to 1024],
+    dataset_revision: [byte; up_to 128],
     feature_names: [[byte; up_to 256]; up_to 3],
     coverage_policy: [byte; up_to 64],
     bindings: [RowBinding; up_to 16]
+}
+record ProducerReceipt {
+    schema_version: [byte; up_to 64],
+    artifact_path: [byte; up_to 1024],
+    artifact_name: [byte; up_to 1024],
+    revision: i64,
+    dataset_digest: [byte; up_to 1024],
+    artifact_sha256: [byte; up_to 64],
+    admission_mode: [byte; up_to 32],
+    provider_id: [byte; up_to 256],
+    policy_id: [byte; up_to 128],
+    snapshot_digest: [byte; up_to 128],
+    decision_digest: [byte; up_to 128],
+    participant: [byte; up_to 128]
+}
+record GovernedMeta {
+    rep: k.LearnRep,
+    governed: bool,
+    provider_id: [byte; up_to 256],
+    policy_id: [byte; up_to 128],
+    snapshot_digest: [byte; up_to 128],
+    decision_digest: [byte; up_to 128],
+    participant: [byte; up_to 128]
+}
+fn gov_err(reason: i64) -> (result: GovernedMeta) {
+    return GovernedMeta { rep: k.rep_err(reason), governed: false, provider_id: [], policy_id: [], snapshot_digest: [], decision_digest: [], participant: [] };
+}
+fn gov_local() -> (result: GovernedMeta) {
+    return GovernedMeta { rep: k.rep_ok(), governed: false, provider_id: [], policy_id: [], snapshot_digest: [], decision_digest: [], participant: [] };
 }
 fn find_valid_receipt(receipts: [SourceReceipt; up_to 16], b: RowBinding) -> (result: bool) {
     iterate i over receipts carrying matched: bool = false {
@@ -379,40 +443,62 @@ fn find_valid_receipt(receipts: [SourceReceipt; up_to 16], b: RowBinding) -> (re
     return matched;
 }
 fn verify_governed_evidence(
+    ctx: ApplicationContext,
     ev_path: [byte; up_to 1024],
     src_path: [byte; up_to 1024],
     actual_digest: [byte; up_to 1024],
     expected_features: [[byte; up_to 256]; up_to 3],
     row_count: u64
-) -> (result: k.LearnRep)
+) -> (result: GovernedMeta)
     capability records
     effect structured_read authorized_by records
     effect structured_write authorized_by records
     effect sha256_digest authorized_by records
 {
-    if ev_path.len == 0 && src_path.len == 0 { return k.rep_ok(); }
-    if ev_path.len == 0 || src_path.len == 0 { return k.rep_err(8); }
+    if ev_path.len == 0 && src_path.len == 0 { return gov_local(); }
+    if ev_path.len == 0 || src_path.len == 0 { return gov_err(8); }
+    let pin_path: [byte; up_to 1024] = env_value(ctx, [77,78,67,83,95,82,73,71,72,84,83,95,65,85,84,72,79,82,73,84,89,95,80,73,78]);
+    if pin_path.len == 0 { return gov_err(8); }
+    let pin: AuthorityPin = structured_read(pin_path, [109,110,99,115,46,114,105,103,104,116,115,46,97,117,116,104,111,114,105,116,121,45,112,105,110,47,49]);
     let src: EvidenceSource = structured_read(src_path, [109,110,99,115,46,108,101,97,114,110,46,101,118,105,100,101,110,99,101,45,115,111,117,114,99,101,47,49]);
     let ev: EvidenceBundle = structured_read(ev_path, [109,110,99,115,46,108,101,97,114,110,46,101,118,105,100,101,110,99,101,45,98,117,110,100,108,101,47,49]);
-    if src.source_id.len == 0 || src.grant_id.len == 0 || !src.grant_active || src.grant_expired { return k.rep_err(8); }
-    if src.permitted_use != [108,101,97,114,110] { return k.rep_err(8); }
-    if !valid_sha256_digest(actual_digest) || !valid_sha256_digest(src.dataset_digest) || !valid_sha256_digest(ev.dataset_digest) { return k.rep_err(9); }
-    if src.dataset_digest != actual_digest || ev.dataset_digest != actual_digest { return k.rep_err(9); }
-    if ev.feature_names.len != expected_features.len { return k.rep_err(2); }
+
+    // Independent provider custody and decision verification (cannot be self-asserted).
+    if pin.provider_id.len == 0 || pin.policy_id.len == 0 || pin.snapshot_digest.len == 0 || pin.decision_digest.len != 64 || pin.source_sha256.len != 64 { return gov_err(8); }
+    if pin.outcome != [80,114,111,99,101,101,100] || pin.eligible != [80,97,115,115] || pin.coordination != [80,97,115,115] || pin.freshness != [80,97,115,115] { return gov_err(8); }
+    if pin.provider_id != src.source_id || pin.policy_id != src.policy_id || pin.snapshot_digest != src.snapshot_digest { return gov_err(8); }
+    if pin.participant.len == 0 || pin.participant != src.participant || pin.participant != ev.participant { return gov_err(8); }
+    if pin.permitted_use != [108,101,97,114,110] || src.permitted_use != [108,101,97,114,110] { return gov_err(8); }
+    if pin.valid_from != src.valid_from || pin.valid_until != src.valid_until || pin.observed_at < src.valid_from || pin.observed_at >= src.valid_until { return gov_err(8); }
+    let actual_src_sha: [byte; up_to 64] = ids.hex(sha256_pages(structured_encode(src)));
+    if actual_src_sha != pin.source_sha256 { return gov_err(8); }
+
+    if src.source_id.len == 0 || src.grant_id.len == 0 || !src.grant_active || src.grant_expired { return gov_err(8); }
+    if !valid_sha256_digest(actual_digest) || !valid_sha256_digest(pin.dataset_digest) || !valid_sha256_digest(src.dataset_digest) || !valid_sha256_digest(ev.dataset_digest) { return gov_err(9); }
+    if pin.dataset_digest != actual_digest || src.dataset_digest != actual_digest || ev.dataset_digest != actual_digest { return gov_err(9); }
+    if ev.feature_names.len != expected_features.len { return gov_err(2); }
     iterate fi over expected_features carrying f_ok: bool = true {
         next f_ok = f_ok && ev.feature_names[fi] == expected_features[fi];
     }
-    if !f_ok { return k.rep_err(2); }
-    if ev.coverage_policy != [97,108,108,95,114,111,119,115] || ev.bindings.len != row_count { return k.rep_err(9); }
+    if !f_ok { return gov_err(2); }
+    if ev.coverage_policy != [97,108,108,95,114,111,119,115] || ev.bindings.len != row_count { return gov_err(9); }
     iterate bi over ev.bindings carrying covered: [bool; 16] = [false; 16] {
         let b: RowBinding = ev.bindings[bi];
-        if b.row_index >= row_count || covered[b.row_index] { return k.rep_err(9); }
-        if b.observation_id.len == 0 || b.receipt_id.len == 0 || b.claim_id.len == 0 || b.claim_version <= 0 { return k.rep_err(9); }
-        if b.label_source != [105,110,100,101,112,101,110,100,101,110,116,95,108,97,98,101,108] { return k.rep_err(9); }
-        if !find_valid_receipt(src.receipts, b) { return k.rep_err(9); }
+        if b.row_index >= row_count || covered[b.row_index] { return gov_err(9); }
+        if b.observation_id.len == 0 || b.receipt_id.len == 0 || b.claim_id.len == 0 || b.claim_version <= 0 { return gov_err(9); }
+        if b.label_source != [105,110,100,101,112,101,110,100,101,110,116,95,108,97,98,101,108] { return gov_err(9); }
+        if !find_valid_receipt(src.receipts, b) { return gov_err(9); }
         next covered = replace(covered, b.row_index, true);
     }
-    return k.rep_ok();
+    return GovernedMeta {
+        rep: k.rep_ok(),
+        governed: true,
+        provider_id: pin.provider_id,
+        policy_id: pin.policy_id,
+        snapshot_digest: pin.snapshot_digest,
+        decision_digest: pin.decision_digest,
+        participant: pin.participant
+    };
 }
 fn check_train_eligibility(o: Options) -> (result: k.LearnRep)
     capability records
@@ -434,7 +520,7 @@ fn check_train_eligibility(o: Options) -> (result: k.LearnRep)
     if obs != 0 { return k.rep_err(9); }
     return k.rep_ok();
 }
-fn train(o:Options) -> (result:PagedApplicationExit)
+fn train(ctx: ApplicationContext, o:Options) -> (result:PagedApplicationExit)
     capability records
     effect structured_read authorized_by records
     effect structured_write authorized_by records
@@ -449,8 +535,8 @@ fn train(o:Options) -> (result:PagedApplicationExit)
     let n:i64 = dimension(o.dims,src.feature_names.len as i64);
     if n < 1 || n > src.feature_names.len as i64 { return refused([105,110,118,97,108,105,100,32,102,101,97,116,117,114,101,32,119,105,100,116,104]); }
     let data_digest:[byte; up_to 1024] = digest(src,select(split,1,0));
-    let ev_check: k.LearnRep = verify_governed_evidence(o.evidence, o.evidence_source, data_digest, src.feature_names[0..n as u64], batch.row_count);
-    if !ev_check.ok { return refused(reason_name(ev_check.reason)); }
+    let gov: GovernedMeta = verify_governed_evidence(ctx, o.evidence, o.evidence_source, data_digest, src.feature_names[0..n as u64], batch.row_count);
+    if !gov.rep.ok { return refused(reason_name(gov.rep.reason)); }
     let seed:c.StateOut = c.fresh_state(n);
     let fit:c.TrainReport = c.train_table(batch,seed.state);
     if !fit.ok { return refused(reason_name(fit.reason)); }
@@ -469,6 +555,28 @@ fn train(o:Options) -> (result:PagedApplicationExit)
     let path:[byte; up_to 1024] = join(w.finish(w.put_i64(w.append(w.open(),join(prefix,[45,114])),s.revision)),[46,106,115,111,110]);
     if !doc.complete || !items.complete || body.dataset_digest.len != 71 { return refused([97,114,116,105,102,97,99,116,32,116,111,111,32,108,97,114,103,101]); }
     if structured_publish(path,body.schema_version,doc.parts[0..doc.count],[]) == 0 { return refused([112,117,98,108,105,99,97,116,105,111,110,32,102,97,105,108,101,100]); }
+    if o.receipt_out.len > 0 {
+        let art_sha: [byte; up_to 64] = ids.hex(sha256_pages(canonical(doc.parts[0..doc.count])));
+        let mode: [byte; up_to 32] = select(gov.governed, [103,111,118,101,114,110,101,100], [108,111,99,97,108,95,101,120,112,101,114,105,109,101,110,116]);
+        let prec: ProducerReceipt = ProducerReceipt {
+            schema_version: [109,110,99,115,46,108,101,97,114,110,46,112,114,111,100,117,99,101,114,45,114,101,99,101,105,112,116,47,49],
+            artifact_path: path,
+            artifact_name: o.name,
+            revision: s.revision,
+            dataset_digest: data_digest,
+            artifact_sha256: art_sha,
+            admission_mode: mode,
+            provider_id: gov.provider_id,
+            policy_id: gov.policy_id,
+            snapshot_digest: gov.snapshot_digest,
+            decision_digest: gov.decision_digest,
+            participant: gov.participant
+        };
+        let prec_pages: [[byte; up_to 4096]; up_to 1024] = structured_encode(prec);
+        if structured_publish(o.receipt_out, prec.schema_version, prec_pages, []) == 0 {
+            return refused([114,101,99,101,105,112,116,32,112,117,98,108,105,99,97,116,105,111,110,32,102,97,105,108,101,100]);
+        }
+    }
     let reply:[[byte; up_to 4096]; up_to 1024] = structured_encode(TrainingReply { artifact:path,name:o.name,revision:s.revision,classes:s.nclasses,rows_used:fit.rows_used });
     let final:ids.Stream = ids.put(ids.append(extend(reply,[44,34,109,101,116,114,105,99,115,34,58]),metrics),[125]);
     return send(final.parts[0..final.count]);
@@ -569,6 +677,20 @@ fn evaluate(o:Options,body:ArtifactBody) -> (result:PagedApplicationExit)
     let reply:ids.Stream = ids.put(ids.append(extend(doc,[44,34,101,118,97,108,117,97,116,105,111,110,34,58]),encoded),[125]);
     return send(reply.parts[0..reply.count]);
 }
+record ClassCheck { classes: [ClassInfo; up_to 4] }
+fn classes_consistent(s: c.CentroidState, list: [ClassInfo; up_to 4]) -> (result: bool) {
+    if list.len as i64 != s.nclasses { return false; }
+    iterate k over list carrying ok: bool = true {
+        let item: ClassInfo = list[k];
+        let row: [i64; 4] = s.sums[k];
+        let hdr: bool = item.label == s.class_ids[k] && item.count == s.counts[k] && item.sums.len as i64 == s.ndim;
+        iterate d over item.sums carrying d_ok: bool = true {
+            next d_ok = d_ok && item.sums[d] == row[d];
+        }
+        next ok = ok && hdr && d_ok;
+    }
+    return ok;
+}
 fn main(ctx:ApplicationContext) -> (result:PagedApplicationExit)
     capability records
     effect structured_read authorized_by records
@@ -577,7 +699,7 @@ fn main(ctx:ApplicationContext) -> (result:PagedApplicationExit)
 {
     let o:Options = options(ctx);
     if !o.ok || o.pending.len > 0 { return refused([105,110,118,97,108,105,100,32,97,114,103,117,109,101,110,116,115]); }
-    if o.command == [116,114,97,105,110] { return train(o); }
+    if o.command == [116,114,97,105,110] { return train(ctx, o); }
     if o.command == [101,108,105,103,105,98,108,101] { return eligible(o); }
     if o.artifact.len == 0 { return refused([101,120,112,101,99,116,101,100,32,116,114,97,105,110,44,32,112,114,101,100,105,99,116,44,32,115,104,111,119,44,32,101,118,97,108,117,97,116,101,32,111,114,32,101,108,105,103,105,98,108,101]); }
     let body:ArtifactBody = structured_read(o.artifact,[109,110,99,115,46,108,101,97,114,110,45,97,114,116,105,102,97,99,116,47,49]);
@@ -612,6 +734,8 @@ fn main(ctx:ApplicationContext) -> (result:PagedApplicationExit)
         next total = total + s.counts[i];
     }
     if total != s.revision { return refused([105,110,118,97,108,105,100,32,114,101,118,105,115,105,111,110]); }
+    let cc: ClassCheck = structured_read(o.artifact, [109,110,99,115,46,108,101,97,114,110,45,97,114,116,105,102,97,99,116,47,49]);
+    if !classes_consistent(s, cc.classes) { return refused([99,111,110,116,114,97,100,105,99,116,111,114,121,32,97,114,116,105,102,97,99,116]); }
     let extra:Extra = structured_project(o.artifact,[109,110,99,115,46,108,101,97,114,110,45,97,114,116,105,102,97,99,116,47,49],[123,34,99,108,97,115,115,101,115,34,58,123,34,106,115,111,110,95,112,97,103,101,115,34,58,116,114,117,101,125,44,34,108,97,98,101,108,95,110,97,109,101,115,34,58,123,34,106,115,111,110,95,112,97,103,101,115,34,58,116,114,117,101,125,44,34,109,101,116,114,105,99,115,34,58,123,34,106,115,111,110,95,112,97,103,101,115,34,58,116,114,117,101,125,125]);
     if !valid_names(extra.label_names) { return refused([105,110,118,97,108,105,100,32,108,97,98,101,108,32,109,97,112]); }
     if o.command == [112,114,101,100,105,99,116] { return predict(o,body,extra.label_names); }

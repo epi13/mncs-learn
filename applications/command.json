@@ -8,7 +8,9 @@
   "libraries": [
     "../native"
   ],
-  "environment_keys": [],
+  "environment_keys": [
+    "MNCS_RIGHTS_AUTHORITY_PIN"
+  ],
   "required_capabilities": [
     "records"
   ]
